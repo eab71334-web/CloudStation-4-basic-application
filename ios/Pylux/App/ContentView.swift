@@ -102,7 +102,7 @@ struct ContentView: View {
                 .resizable()
                 .renderingMode(.original)
                 .aspectRatio(contentMode: .fit)
-                .frame(height: 22)
+                .frame(height: 46)
                 .frame(maxWidth: .infinity)
                 .shadow(color: pyluxBlueGlow, radius: 8, x: 0, y: 0)
 

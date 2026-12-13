@@ -363,10 +363,7 @@ struct CodeGateView: View {
                 Image("PyluxLogo")
                     .resizable()
                     .aspectRatio(contentMode: .fit)
-                    .frame(height: 28)
-                Text("CloudStation-4")
-                    .font(.system(size: 28, weight: .bold))
-                    .foregroundColor(.white)
+                    .frame(height: 140)
 
                 TextField("Access Code", text: $code)
                     .textInputAutocapitalization(.characters)
