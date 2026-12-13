@@ -929,7 +929,7 @@ final class HostModeModel: ObservableObject {
             }
         }
         guard let reg = picked else {
-            consoleStatus = "No registered console found. Register your PS4 in Pylux first."
+            consoleStatus = "No registered console found. Register your PS4 in CloudStation-4 first."
             return
         }
         let body: [String: Any] = [

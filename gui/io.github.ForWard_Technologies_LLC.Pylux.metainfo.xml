@@ -2,7 +2,7 @@
 <component type="desktop-application">
   <id>io.github.ForWard_Technologies_LLC.Pylux</id>
   <launchable type="desktop-id">io.github.ForWard_Technologies_LLC.Pylux.desktop</launchable>
-  <name>Pylux</name>
+  <name>CloudStation-4</name>
   <summary>Free and Open Source Remote Play Client</summary>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>AGPL-3.0-only</project_license>
@@ -13,7 +13,7 @@
   <url type="bugtracker">https://github.com/ForWard-Technologies-LLC/Pylux/issues</url>
   <description>
     <p>
-      Pylux is a free, community-built, open source remote play client forked from Chiaki.
+      CloudStation-4 is a free, community-built, open source remote play client forked from Chiaki.
       It focuses on maintaining internet remote play across platforms and aims to keep
       the app easy to access through major app marketplaces. Supports PlayStation 4 and
       PlayStation 5 consoles.

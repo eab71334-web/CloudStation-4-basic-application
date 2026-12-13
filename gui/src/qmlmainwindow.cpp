@@ -285,9 +285,9 @@ void QmlMainWindow::setSettings(Settings *new_settings)
     QString profile = settings->GetCurrentProfile();
     qCCritical(chiakiGui) << "Current Profile: " << profile;
     if(profile.isEmpty())
-        QGuiApplication::setApplicationDisplayName("Pylux");
+        QGuiApplication::setApplicationDisplayName("CloudStation-4");
     else
-        QGuiApplication::setApplicationDisplayName(QString("Pylux:%1").arg(profile));
+        QGuiApplication::setApplicationDisplayName(QString("CloudStation-4:%1").arg(profile));
     this->setTitle(QGuiApplication::applicationDisplayName());
 }
 

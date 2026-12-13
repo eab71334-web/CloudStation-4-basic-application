@@ -154,7 +154,7 @@ struct DonationPaywallView: View {
             pyluxLogo(size: 44)
 
             VStack(alignment: .leading, spacing: 3) {
-                Text("Keep Pylux alive")
+                Text("Keep CloudStation-4 alive")
                     .font(.system(size: 18, weight: .bold))
                     .foregroundColor(.white)
 
@@ -183,7 +183,7 @@ struct DonationPaywallView: View {
             pyluxLogo(size: 36)
 
             VStack(alignment: .leading, spacing: 2) {
-                Text("Keep Pylux alive")
+                Text("Keep CloudStation-4 alive")
                     .font(.system(size: 15, weight: .bold))
                     .foregroundColor(.white)
                     .lineLimit(1)
@@ -215,7 +215,7 @@ struct DonationPaywallView: View {
             .aspectRatio(contentMode: .fit)
             .frame(width: size, height: size)
             .clipShape(RoundedRectangle(cornerRadius: size * 0.22))
-            .accessibilityLabel("Pylux")
+            .accessibilityLabel("CloudStation-4")
     }
 
     // MARK: - Story Section
@@ -226,7 +226,7 @@ struct DonationPaywallView: View {
         let bulletSpacing: CGFloat = compact ? 6 : 8
 
         return VStack(alignment: .leading, spacing: 0) {
-            Text("Enjoying Pylux?")
+            Text("Enjoying CloudStation-4?")
                 .font(.system(size: titleSize, weight: .bold))
                 .foregroundColor(.white)
 
@@ -253,7 +253,7 @@ struct DonationPaywallView: View {
     private func bulletList(compact: Bool, fontSize: CGFloat, spacing: CGFloat) -> some View {
         let b1 = compact
             ? "It all goes to the developers."
-            : "Your donation goes to the people who build and maintain Pylux."
+            : "Your donation goes to the people who build and maintain CloudStation-4."
         let b2 = compact
             ? "One payment in the App Store. No subscription."
             : "Single payment in the App Store. No subscription."
@@ -593,7 +593,7 @@ struct DonationPaywallView: View {
                         dismiss()
                     }
                 case .restored:
-                    showToast("Purchases restored. Thank you for supporting Pylux!")
+                    showToast("Purchases restored. Thank you for supporting CloudStation-4!")
                     Task { @MainActor in
                         try? await Task.sleep(nanoseconds: 1_500_000_000)
                         dismiss()

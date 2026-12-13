@@ -168,7 +168,7 @@ final class DonationStore: ObservableObject {
         case "pylux_support_silver":   return "A bit more support."
         case "pylux_support_gold":     return "When you want to give more."
         case "pylux_support_platinum": return "If you want to give the most."
-        default:                       return "Thank you for supporting Pylux."
+        default:                       return "Thank you for supporting CloudStation-4."
         }
     }
 }

@@ -536,9 +536,9 @@ struct SettingsView: View {
                 showDonationPaywall = true
             } label: {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Support Pylux")
+                    Text("Support CloudStation-4")
                         .foregroundColor(.primary)
-                    Text("Donate to support development. Thank you for using Pylux.")
+                    Text("Donate to support development. Thank you for using CloudStation-4.")
                         .font(.caption)
                         .foregroundColor(.secondary)
                 }
