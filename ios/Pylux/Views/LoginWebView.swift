@@ -7,7 +7,7 @@ import SwiftUI
 import WebKit
 import os.log
 
-private let webViewLog = OSLog(subsystem: "com.pylux.stream", category: "LoginWebView")
+private let webViewLog = OSLog(subsystem: "com.cloudstation4.stream", category: "LoginWebView")
 
 struct LoginWebView: UIViewRepresentable {
     let url: URL

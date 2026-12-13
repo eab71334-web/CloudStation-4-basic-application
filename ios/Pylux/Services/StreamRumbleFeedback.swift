@@ -13,7 +13,7 @@ import Foundation
 import GameController
 import os.log
 
-private let rumbleLog = OSLog(subsystem: "com.pylux.stream", category: "StreamRumble")
+private let rumbleLog = OSLog(subsystem: "com.cloudstation4.stream", category: "StreamRumble")
 
 @MainActor
 final class StreamRumbleFeedback {

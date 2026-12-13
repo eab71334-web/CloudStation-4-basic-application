@@ -5,7 +5,7 @@ import SwiftUI
 import AVFoundation
 import os.log
 
-private let videoViewLog = OSLog(subsystem: "com.pylux.stream", category: "StreamVideoView")
+private let videoViewLog = OSLog(subsystem: "com.cloudstation4.stream", category: "StreamVideoView")
 
 /// UIViewRepresentable that displays video via AVSampleBufferDisplayLayer.
 /// Attach a PyluxVideoDecoder via setDecoder to receive decoded frames.

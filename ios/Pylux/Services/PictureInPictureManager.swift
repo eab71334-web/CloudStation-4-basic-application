@@ -5,7 +5,7 @@ import AVKit
 import Combine
 import os.log
 
-private let pipLog = OSLog(subsystem: "com.pylux.stream", category: "PiP")
+private let pipLog = OSLog(subsystem: "com.cloudstation4.stream", category: "PiP")
 
 @MainActor
 final class PictureInPictureManager: NSObject, ObservableObject {

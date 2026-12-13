@@ -4,7 +4,7 @@
 import Foundation
 import os.log
 
-private let cloudLog = OSLog(subsystem: "com.pylux.stream", category: "CloudBackend")
+private let cloudLog = OSLog(subsystem: "com.cloudstation4.stream", category: "CloudBackend")
 
 /// CloudStreamingBackend - Orchestrates PlayStation Plus Cloud Gaming flow
 /// Mirrors: android/.../cloudplay/api/CloudStreamingBackend.kt

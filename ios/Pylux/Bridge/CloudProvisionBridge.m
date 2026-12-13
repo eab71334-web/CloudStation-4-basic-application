@@ -40,7 +40,7 @@ static bool cp_is_cancelled(void *user) {
 
 + (void)initialize {
     if (self == [PyluxCloudProvision class]) {
-        s_cp_log = os_log_create("com.pylux.stream", "CloudProvisionLib");
+        s_cp_log = os_log_create("com.cloudstation4.stream", "CloudProvisionLib");
     }
 }
 

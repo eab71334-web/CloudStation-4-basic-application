@@ -89,7 +89,7 @@ static void regist_cb(ChiakiRegistEvent *event, void *user) {
 
 + (void)initialize {
     if (self == [PyluxRegistService class]) {
-        s_regist_log = os_log_create("com.pylux.stream", "Registration");
+        s_regist_log = os_log_create("com.cloudstation4.stream", "Registration");
     }
 }
 

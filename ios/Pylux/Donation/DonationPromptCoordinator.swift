@@ -3,7 +3,7 @@
 import Foundation
 import os.log
 
-private let coordLog = OSLog(subsystem: "com.pylux.stream", category: "DonationPrompt")
+private let coordLog = OSLog(subsystem: "com.cloudstation4.stream", category: "DonationPrompt")
 
 @MainActor
 final class DonationPromptCoordinator: ObservableObject {

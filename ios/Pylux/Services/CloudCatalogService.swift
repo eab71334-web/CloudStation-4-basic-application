@@ -8,7 +8,7 @@
 import Foundation
 import os.log
 
-private let catalogLog = OSLog(subsystem: "com.pylux.stream", category: "CloudCatalog")
+private let catalogLog = OSLog(subsystem: "com.cloudstation4.stream", category: "CloudCatalog")
 
 final class CloudCatalogService {
 

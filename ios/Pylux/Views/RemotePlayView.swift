@@ -4,7 +4,7 @@
 import SwiftUI
 import os.log
 
-private let remotePlayLog = OSLog(subsystem: "com.pylux.stream", category: "RemotePlay")
+private let remotePlayLog = OSLog(subsystem: "com.cloudstation4.stream", category: "RemotePlay")
 
 struct RemotePlayView: View {
     @EnvironmentObject var hostStore: HostStore

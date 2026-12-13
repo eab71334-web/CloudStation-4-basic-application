@@ -5,7 +5,7 @@ import OSLog
 import UIKit
 
 #if DEBUG
-private let pyluxDPadLog = Logger(subsystem: "com.pylux.stream", category: "DPad")
+private let pyluxDPadLog = Logger(subsystem: "com.cloudstation4.stream", category: "DPad")
 #endif
 
 // MARK: - Vector / touch tracker (AnalogStickView + DPadView)

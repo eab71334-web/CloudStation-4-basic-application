@@ -18,7 +18,7 @@ static void cc_log_cb(ChiakiLogLevel level, const char *msg, void *user) {
 
 + (void)initialize {
     if (self == [PyluxCloudCatalog class]) {
-        s_cc_log = os_log_create("com.pylux.stream", "CloudCatalogLib");
+        s_cc_log = os_log_create("com.cloudstation4.stream", "CloudCatalogLib");
     }
 }
 

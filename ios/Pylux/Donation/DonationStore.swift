@@ -4,7 +4,7 @@ import Foundation
 import StoreKit
 import os.log
 
-private let donationLog = OSLog(subsystem: "com.pylux.stream", category: "DonationStore")
+private let donationLog = OSLog(subsystem: "com.cloudstation4.stream", category: "DonationStore")
 
 @MainActor
 final class DonationStore: ObservableObject {

@@ -210,7 +210,7 @@ jobs:
             <string>manual</string>
             <key>provisioningProfiles</key>
             <dict>
-              <key>com.pylux.stream</key>
+              <key>com.cloudstation4.stream</key>
               <string>${{ env.PROVISIONING_PROFILE_UUID }}</string>
             </dict>
             <key>uploadSymbols</key>

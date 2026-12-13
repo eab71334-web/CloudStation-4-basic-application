@@ -169,7 +169,7 @@ struct KamajiSessionResult {
 
 // MARK: - Cloud locale
 
-private let cloudLocaleLog = OSLog(subsystem: "com.pylux.stream", category: "CloudLocale")
+private let cloudLocaleLog = OSLog(subsystem: "com.cloudstation4.stream", category: "CloudLocale")
 
 enum CloudLocaleSettings {
     private static let preferencesKey = "cloud_store_locale"

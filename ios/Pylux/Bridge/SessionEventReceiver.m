@@ -33,7 +33,7 @@ void pylux_session_event_callback(const ChiakiSessionBridgeEvent *event, void *u
     static os_log_t sEventLog;
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
-        sEventLog = os_log_create("com.pylux.stream", "SessionEvent");
+        sEventLog = os_log_create("com.cloudstation4.stream", "SessionEvent");
     });
     os_log(sEventLog, "Event received: type=%d quit_reason=%d",
            (int)event->type, event->quit_reason);

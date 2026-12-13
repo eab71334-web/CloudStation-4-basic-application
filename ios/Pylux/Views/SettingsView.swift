@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 import WebKit
 import os.log
 
-private let settingsLog = OSLog(subsystem: "com.pylux.stream", category: "Settings")
+private let settingsLog = OSLog(subsystem: "com.cloudstation4.stream", category: "Settings")
 
 /// When `true`, shows Motion, Verbose Logging, and Session Logs in General. Keep `false` until wired:
 /// - Motion: `StreamInput` device gyro → session (see `StreamInput.swift`).
@@ -17,7 +17,7 @@ private let showWorkInProgressGeneralSettings = false
 
 extension Notification.Name {
     /// Posted after `StreamPreferences.save()` so an active `StreamSession` can refresh cached toggles without keychain reads per rumble event.
-    static let streamPreferencesDidChange = Notification.Name("com.pylux.streamPreferencesDidChange")
+    static let streamPreferencesDidChange = Notification.Name("com.cloudstation4.streamPreferencesDidChange")
     /// Posted when `CloudDatacenterStore` saves ping rows so Settings pickers reload RTT labels.
     static let cloudDatacentersDidUpdate = Notification.Name("com.pylux.cloudDatacentersDidUpdate")
 }

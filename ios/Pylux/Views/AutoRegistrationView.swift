@@ -7,7 +7,7 @@
 import SwiftUI
 import os
 
-private let autoRegLog = OSLog(subsystem: "com.pylux.stream", category: "AutoRegist")
+private let autoRegLog = OSLog(subsystem: "com.cloudstation4.stream", category: "AutoRegist")
 
 // MARK: - AutoRegistrationManager (matches Android PsnAutoRegistration)
 

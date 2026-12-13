@@ -3,7 +3,7 @@
 import Foundation
 import os.log
 
-private let phraseLog = OSLog(subsystem: "com.pylux.stream", category: "DonationPhrasePicker")
+private let phraseLog = OSLog(subsystem: "com.cloudstation4.stream", category: "DonationPhrasePicker")
 
 enum DonationPhrasePicker {
     static let paywallBulletShowsBeforePhrases = 3

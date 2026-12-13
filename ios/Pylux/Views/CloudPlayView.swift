@@ -5,7 +5,7 @@ import Foundation
 import SwiftUI
 import os.log
 
-private let cloudUILog = OSLog(subsystem: "com.pylux.stream", category: "CloudPlayUI")
+private let cloudUILog = OSLog(subsystem: "com.cloudstation4.stream", category: "CloudPlayUI")
 
 /// Thread-safe cancel flag for cloud allocation: set on the main actor by the
 /// Cancel button, polled from libchiaki's provisioning worker thread through the

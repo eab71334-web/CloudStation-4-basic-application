@@ -91,7 +91,7 @@ static void outputCallback(void *decompressionOutputRefCon,
 
 + (void)initialize {
     if (self == [PyluxVideoDecoder class]) {
-        g_vdec_log = os_log_create("com.pylux.stream", "VideoDecoder");
+        g_vdec_log = os_log_create("com.cloudstation4.stream", "VideoDecoder");
     }
 }
 

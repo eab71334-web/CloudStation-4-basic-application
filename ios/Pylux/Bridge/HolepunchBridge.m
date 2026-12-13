@@ -21,7 +21,7 @@ static void hp_log_cb(ChiakiLogLevel level, const char *msg, void *user) {
 
 static void ensure_log_init(void) {
     dispatch_once(&s_hp_log_once, ^{
-        s_hp_log = os_log_create("com.pylux.stream", "Holepunch");
+        s_hp_log = os_log_create("com.cloudstation4.stream", "Holepunch");
         pylux_chiaki_log_init(&s_hp_chiaki_log, hp_log_cb, NULL);
     });
 }

@@ -109,7 +109,7 @@ static void aq_output_callback(void *userdata, AudioQueueRef q, AudioQueueBuffer
 void *ios_chiaki_audio_output_create(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        g_audio_log = os_log_create("com.pylux.stream", "ChiakiAudio");
+        g_audio_log = os_log_create("com.cloudstation4.stream", "ChiakiAudio");
     });
     PyluxChiakiAudioOutput *ao = calloc(1, sizeof(*ao));
     if (!ao)

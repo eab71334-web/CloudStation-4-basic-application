@@ -4,7 +4,7 @@
 import Foundation
 import os.log
 
-private let psnLog = OSLog(subsystem: "com.pylux.stream", category: "PsnToken")
+private let psnLog = OSLog(subsystem: "com.cloudstation4.stream", category: "PsnToken")
 
 // MARK: - PSN Auth Constants (matching Android's PsnAuthConstants.kt)
 

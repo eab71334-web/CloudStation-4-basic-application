@@ -77,7 +77,7 @@ static void discovery_service_cb(ChiakiDiscoveryHost *hosts, size_t hosts_count,
 
 + (void)initialize {
     if (self == [PyluxDiscoveryService class]) {
-        s_disc_log = os_log_create("com.pylux.stream", "Discovery");
+        s_disc_log = os_log_create("com.cloudstation4.stream", "Discovery");
     }
 }
 

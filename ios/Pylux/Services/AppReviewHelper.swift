@@ -8,7 +8,7 @@ import os.log
 import StoreKit
 import UIKit
 
-private let reviewLog = OSLog(subsystem: "com.pylux.stream", category: "AppReview")
+private let reviewLog = OSLog(subsystem: "com.cloudstation4.stream", category: "AppReview")
 
 @MainActor
 final class AppReviewHelper {

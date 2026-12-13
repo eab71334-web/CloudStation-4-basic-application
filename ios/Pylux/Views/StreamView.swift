@@ -5,7 +5,7 @@ import SwiftUI
 import UIKit
 import os.log
 
-private let streamViewLog = OSLog(subsystem: "com.pylux.stream", category: "StreamView")
+private let streamViewLog = OSLog(subsystem: "com.cloudstation4.stream", category: "StreamView")
 
 private func chiakiQuitReasonDescription(_ reason: Int32) -> String {
     switch reason {

@@ -4,7 +4,7 @@ import SwiftUI
 import StoreKit
 import os.log
 
-private let paywallLog = OSLog(subsystem: "com.pylux.stream", category: "DonationPaywall")
+private let paywallLog = OSLog(subsystem: "com.cloudstation4.stream", category: "DonationPaywall")
 
 // MARK: - Colors (matching Android values/colors.xml)
 

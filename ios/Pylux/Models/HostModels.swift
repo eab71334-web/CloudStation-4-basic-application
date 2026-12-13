@@ -4,7 +4,7 @@
 import Foundation
 import os.log
 
-private let hostLog = OSLog(subsystem: "com.pylux.stream", category: "HostStore")
+private let hostLog = OSLog(subsystem: "com.cloudstation4.stream", category: "HostStore")
 
 // MARK: - RegisteredHost (persisted, matches Android's RegisteredHost entity)
 

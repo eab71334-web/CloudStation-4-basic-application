@@ -5,7 +5,7 @@ import Combine
 import Foundation
 import os.log
 
-private let sessionLog = OSLog(subsystem: "com.pylux.stream", category: "StreamSession")
+private let sessionLog = OSLog(subsystem: "com.cloudstation4.stream", category: "StreamSession")
 
 /// Connect parameters matching Android's ConnectInfo data class
 struct StreamConnectInfo: Identifiable {

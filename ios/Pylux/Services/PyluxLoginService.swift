@@ -5,7 +5,7 @@
 import Foundation
 import os.log
 
-private let loginLog = OSLog(subsystem: "com.pylux.stream", category: "PyluxLogin")
+private let loginLog = OSLog(subsystem: "com.cloudstation4.stream", category: "PyluxLogin")
 
 class PyluxLoginService {
     static let shared = PyluxLoginService()

@@ -125,7 +125,7 @@ int chiaki_session_bridge_init(void)
     static dispatch_once_t once;
     static int init_err = 0;
     dispatch_once(&once, ^{
-        s_log = os_log_create("com.pylux.stream", "ChiakiSessionBridge");
+        s_log = os_log_create("com.cloudstation4.stream", "ChiakiSessionBridge");
         init_err = (int)chiaki_lib_init();
     });
     return init_err;
