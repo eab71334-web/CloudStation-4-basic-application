@@ -3239,7 +3239,7 @@ DialogView {
 
                     Label {
                         Layout.fillWidth: true
-                        text: qsTr("Version %1").arg(Qt.application.version)
+                        text: qsTr("Version %1").arg(Qt.application.version) + "\n© 2026 Krg"
                         font.pixelSize: 13
                         opacity: 0.7
                         Layout.bottomMargin: 12

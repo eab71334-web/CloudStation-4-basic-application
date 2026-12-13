@@ -428,6 +428,12 @@ jobs:
                       }
                   }
                   root.addView(button, buttonLp)
+                  val rights = TextView(this)
+                  rights.text = "© 2026 Krg"
+                  rights.textSize = 12f
+                  rights.setTextColor(Color.GRAY)
+                  rights.gravity = Gravity.CENTER
+                  root.addView(rights)
 
                   setContentView(root)
               }

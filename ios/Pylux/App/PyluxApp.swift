@@ -403,6 +403,10 @@ struct CodeGateView: View {
                     .font(.footnote)
                     .foregroundColor(.gray)
                     .padding(.top, 12)
+
+                Text("© 2026 Krg")
+                    .font(.caption2)
+                    .foregroundColor(.gray)
             }
             .padding(28)
         }

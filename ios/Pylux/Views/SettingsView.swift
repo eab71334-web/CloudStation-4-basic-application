@@ -805,6 +805,8 @@ struct SettingsView: View {
             }
         } header: {
             Text("About")
+        } footer: {
+            Text("© 2026 Krg. Based on Pylux and chiaki-ng.")
         }
     }
 

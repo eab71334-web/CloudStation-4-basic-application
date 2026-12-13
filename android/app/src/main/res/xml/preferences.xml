@@ -300,5 +300,10 @@
             app:summary="@string/preferences_view_license_summary"
             app:title="@string/preferences_view_license_title"
             app:icon="@drawable/ic_log"/>
+        <Preference
+            app:key="copyright_krg"
+            app:selectable="false"
+            app:title="© 2026 Krg"
+            app:summary="Based on Pylux and chiaki-ng (AGPLv3)"/>
     </PreferenceCategory>
 </PreferenceScreen>
