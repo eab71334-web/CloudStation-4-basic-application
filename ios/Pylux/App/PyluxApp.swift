@@ -1198,8 +1198,8 @@ struct HostModeView: View {
                 guard ps4Ip.isEmpty else { return }
                 HostStore.current?.setDiscoveryActive(true)
                 while ps4Ip.isEmpty && !Task.isCancelled {
-                    if let found = HostStore.current?.discoveredHosts.first {
-                        ps4Ip = found.hostAddr
+                    if let address = HostStore.current?.discoveredHosts.compactMap({ $0.hostAddr }).first {
+                        ps4Ip = address
                         break
                     }
                     try? await Task.sleep(nanoseconds: 1_000_000_000)
