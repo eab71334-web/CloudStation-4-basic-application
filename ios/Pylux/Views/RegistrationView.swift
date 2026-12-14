@@ -33,7 +33,7 @@ struct RegistrationView: View {
 
     @State private var host = "255.255.255.255"
     @State private var broadcast = true
-    @State private var consoleVersion: ConsoleVersion = .ps5
+    @State private var consoleVersion: ConsoleVersion = .ps4GE8
     @State private var psnId = ""
     @State private var pin = ""
     @State private var isExecuting = false
@@ -188,6 +188,16 @@ struct RegistrationView: View {
         !host.isEmpty && pin.count == 8 && !psnId.isEmpty
     }
 
+    /// Accepts base64, or the 16 hex digits shown by PS4 save tools (a little-endian number).
+    private static func decodeAccountId(_ text: String) -> Data? {
+        var hex = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if hex.hasPrefix("0x") { hex.removeFirst(2) }
+        if hex.count == 16, let value = UInt64(hex, radix: 16) {
+            return withUnsafeBytes(of: value.littleEndian) { Data($0) }
+        }
+        return Data(base64Encoded: text.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
     private func startRegistration() {
         isExecuting = true
         logText = ""
@@ -202,7 +212,7 @@ struct RegistrationView: View {
         if consoleVersion == .ps4LT7 {
             info.psnOnlineId = psnId
         } else {
-            if let decoded = Data(base64Encoded: psnId), decoded.count == 8 {
+            if let decoded = Self.decodeAccountId(psnId), decoded.count == 8 {
                 info.psnAccountId = decoded
             }
         }

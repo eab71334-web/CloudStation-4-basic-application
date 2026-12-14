@@ -53,6 +53,11 @@ final class CloudStationGate: ObservableObject {
     @Published var errorMessage: String?
     @Published private(set) var remoteStatus = ""
     @Published var remoteLaunch: RemoteLaunch?
+    @Published private(set) var hostState = ""
+    @Published private(set) var queuePosition = 0
+    @Published var turnAlert = false
+    private var autoStartDone = false
+    private var turnShown = false
     @Published private(set) var remoteActive = false
     /// Console credentials received from the host (used later to add the console to Pylux).
     private(set) var remoteConsole: RemoteConsole?
@@ -179,6 +184,43 @@ final class CloudStationGate: ObservableObject {
             videoCodec: prefs.codec
         )
         remoteLaunch = RemoteLaunch(info: info, gameName: c.gameName, titleId: c.titleId)
+    }
+
+    // MARK: Availability and waiting queue
+
+    func refreshStatus() async {
+        guard isAuthorized, !remoteActive else { return }
+        guard let (status, obj) = await request("/api/status", method: "GET"), status == 200 else { return }
+        applyStatus(obj)
+        // Right after the code is entered the PlayStation opens by itself (not on a host phone).
+        if !autoStartDone {
+            autoStartDone = true
+            if hostState == "available", (UserDefaults.standard.string(forKey: "cs.hostKey") ?? "").isEmpty {
+                await startRemote()
+                return
+            }
+        }
+        if queuePosition > 0 && hostState == "available" {
+            if !turnShown {
+                turnShown = true
+                turnAlert = true
+            }
+        } else {
+            turnShown = false
+        }
+    }
+
+    func joinQueue() async {
+        if let (status, obj) = await request("/api/queue/join"), status == 200 { applyStatus(obj) }
+    }
+
+    func leaveQueue() async {
+        if let (status, obj) = await request("/api/queue/leave"), status == 200 { applyStatus(obj) }
+    }
+
+    private func applyStatus(_ obj: [String: Any]) {
+        hostState = (obj["state"] as? String) ?? ""
+        queuePosition = (obj["queued"] as? Bool) == true ? ((obj["position"] as? Int) ?? 0) : 0
     }
 
     func stopRemote() {
@@ -910,8 +952,54 @@ struct RemoteOverlay: View {
     @EnvironmentObject private var gate: CloudStationGate
     @State private var showHost = false
 
+    private var stateText: String {
+        let word: String
+        switch gate.hostState {
+        case "available": word = "● متاح"
+        case "busy": word = "● مشغول"
+        case "offline": word = "● غير متصل"
+        default: return ""
+        }
+        return gate.queuePosition > 0 ? "\(word)  •  دورك رقم \(gate.queuePosition)" : word
+    }
+
+    private var stateColor: Color {
+        switch gate.hostState {
+        case "available": return .green
+        case "busy": return .orange
+        default: return .gray
+        }
+    }
+
+    private var buttonTitle: String {
+        if gate.remoteActive { return "Stop remote" }
+        if gate.queuePosition > 0 && gate.hostState != "available" { return "خروج من الدور" }
+        if gate.hostState == "busy" { return "انتظر دوري" }
+        return "Remote"
+    }
+
+    private func press() async {
+        if gate.remoteActive {
+            gate.stopRemote()
+        } else if gate.queuePosition > 0 && gate.hostState != "available" {
+            await gate.leaveQueue()
+        } else if gate.hostState == "busy" {
+            await gate.joinQueue()
+        } else {
+            await gate.startRemote()
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
+            if !gate.remoteActive && !stateText.isEmpty {
+                Text(stateText)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundColor(stateColor)
+                    .padding(6)
+                    .background(Color.black.opacity(0.6))
+                    .cornerRadius(8)
+            }
             if !gate.remoteStatus.isEmpty {
                 Text(gate.remoteStatus)
                     .font(.caption2)
@@ -922,15 +1010,9 @@ struct RemoteOverlay: View {
             }
             HStack(spacing: 8) {
                 Button {
-                    Task {
-                        if gate.remoteActive {
-                            gate.stopRemote()
-                        } else {
-                            await gate.startRemote()
-                        }
-                    }
+                    Task { await press() }
                 } label: {
-                    Label(gate.remoteActive ? "Stop remote" : "Remote", systemImage: "play.fill")
+                    Label(buttonTitle, systemImage: "play.fill")
                         .font(.footnote.weight(.semibold))
                         .foregroundColor(.white)
                         .padding(.horizontal, 14)
@@ -938,6 +1020,7 @@ struct RemoteOverlay: View {
                         .background(Color(red: 0.0, green: 0.62, blue: 0.89))
                         .cornerRadius(20)
                 }
+                .disabled(!gate.remoteActive && gate.hostState == "offline")
                 Button {
                     showHost = true
                 } label: {
@@ -952,8 +1035,21 @@ struct RemoteOverlay: View {
             }
         }
         .padding(16)
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                await gate.refreshStatus()
+                try? await Task.sleep(nanoseconds: 4_000_000_000)
+            }
+        }
+        .alert("جاء دورك", isPresented: $gate.turnAlert) {
+            Button("العب الآن") { Task { await gate.startRemote() } }
+            Button("لا", role: .cancel) { Task { await gate.leaveQueue() } }
+        } message: {
+            Text("البلايستيشن متاح الآن")
+        }
         .sheet(isPresented: $showHost) { HostModeView() }
-        .fullScreenCover(item: $gate.remoteLaunch) { RemoteLaunchView(launch: $0) }
+        .fullScreenCover(item: $gate.remoteLaunch, onDismiss: { gate.stopRemote() }) { RemoteLaunchView(launch: $0) }
     }
 }
 
@@ -1098,6 +1194,17 @@ struct HostModeView: View {
                 }
             }
             .navigationTitle("Host mode")
+            .task {
+                guard ps4Ip.isEmpty else { return }
+                HostStore.current?.setDiscoveryActive(true)
+                while ps4Ip.isEmpty && !Task.isCancelled {
+                    if let found = HostStore.current?.discoveredHosts.first {
+                        ps4Ip = found.hostAddr
+                        break
+                    }
+                    try? await Task.sleep(nanoseconds: 1_000_000_000)
+                }
+            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Close") { dismiss() }

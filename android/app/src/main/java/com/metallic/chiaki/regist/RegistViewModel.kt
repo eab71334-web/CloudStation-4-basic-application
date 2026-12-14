@@ -16,5 +16,5 @@ class RegistViewModel: ViewModel()
 		val isPS5 get() = this == PS5
 	}
 
-	val ps4Version = MutableLiveData<ConsoleVersion>(ConsoleVersion.PS5)
+	val ps4Version = MutableLiveData<ConsoleVersion>(ConsoleVersion.PS4_GE_8)
 }

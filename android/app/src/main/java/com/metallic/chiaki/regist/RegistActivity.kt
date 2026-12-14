@@ -93,7 +93,7 @@ class RegistActivity: AppCompatActivity(), RevealActivity
 		val psnOnlineId: String? = if(ps4Version == RegistViewModel.ConsoleVersion.PS4_LT_7) psnId else null
 		val psnAccountId: ByteArray? =
 			if(ps4Version != RegistViewModel.ConsoleVersion.PS4_LT_7)
-				try { Base64.decode(psnId, Base64.DEFAULT) } catch(e: IllegalArgumentException) { null }
+				try { decodeAccountId(psnId) } catch(e: IllegalArgumentException) { null }
 			else
 				null
 		val psnIdValid = when(ps4Version)
@@ -137,6 +137,15 @@ class RegistActivity: AppCompatActivity(), RevealActivity
 				it.putExtra(RegistExecuteActivity.EXTRA_ASSIGN_MANUAL_HOST_ID, intent.getLongExtra(EXTRA_ASSIGN_MANUAL_HOST_ID, 0L))
 			startActivityForResult(it, REQUEST_REGIST)
 		}
+	}
+
+	/** Accepts base64, or the 16 hex digits shown by PS4 save tools (a little-endian number). */
+	private fun decodeAccountId(text: String): ByteArray
+	{
+		val hex = text.removePrefix("0x")
+		if(hex.length == 16 && hex.all { Character.digit(it, 16) >= 0 })
+			return hex.chunked(2).map { it.toInt(16).toByte() }.reversed().toByteArray()
+		return Base64.decode(text, Base64.DEFAULT)
 	}
 
 	override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?)

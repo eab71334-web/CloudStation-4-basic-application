@@ -262,6 +262,7 @@ jobs:
               /** Called by the stream code when a stream starts: hours are counted only while streaming. */
               fun streamStarted() {
                   streaming = true
+                  if (CloudStationRemote.active) CloudStationRemote.streamed = true
                   val ctx = appCtx ?: return
                   Thread { startSessionIfNeeded(ctx) }.start()
               }
@@ -969,6 +970,8 @@ jobs:
           import android.widget.FrameLayout
           import android.widget.LinearLayout
           import android.widget.Toast
+          import android.app.AlertDialog
+          import android.widget.TextView
           import com.metallic.chiaki.common.ManualHost
           import com.metallic.chiaki.common.ManualHostDao
           import com.metallic.chiaki.common.MacAddress
@@ -1012,9 +1015,14 @@ jobs:
               @Volatile
               private var proxy: RelayClientProxy? = null
 
+              /** True once the stream of this remote session has started. */
+              @Volatile
+              var streamed: Boolean = false
+
               /** status() is called on the main thread. */
               fun startRemote(ctx: Context, status: (String) -> Unit) {
                   if (active) return
+                  streamed = false
                   val app = ctx.applicationContext
                   Thread {
                       val say: (String) -> Unit = { m -> main.post { status(m) } }
@@ -1279,38 +1287,126 @@ jobs:
 
           /** Two small buttons (Remote / Host) shown on top of the main screen. */
           object CloudStationOverlay {
+              private var autoStartDone = false
+              private var turnShown = false
+              private val main = Handler(Looper.getMainLooper())
+
               fun attach(activity: Activity) {
+                  // Back on the main screen after playing: free the PS4 for the next player.
+                  if (CloudStationRemote.active && CloudStationRemote.streamed) CloudStationRemote.stopRemote(activity)
                   val content = activity.findViewById<ViewGroup>(android.R.id.content) ?: return
                   if (content.findViewWithTag<View>("cs_overlay") != null) return
                   val dp = activity.resources.displayMetrics.density
                   val box = LinearLayout(activity)
                   box.tag = "cs_overlay"
-                  box.orientation = LinearLayout.HORIZONTAL
+                  box.orientation = LinearLayout.VERTICAL
+                  box.gravity = Gravity.CENTER_HORIZONTAL
+
+                  val label = TextView(activity)
+                  label.textSize = 15f
+                  label.gravity = Gravity.CENTER
+                  label.setTextColor(0xFFFFFFFF.toInt())
+                  label.setPadding(0, 0, 0, (8 * dp).toInt())
+                  box.addView(label)
+
+                  val row = LinearLayout(activity)
+                  row.orientation = LinearLayout.HORIZONTAL
+                  box.addView(row)
 
                   val remote = Button(activity)
-                  remote.text = if (CloudStationRemote.active) "Stop remote" else "Remote"
+                  val host = Button(activity)
+                  remote.text = "Remote"
+                  host.text = "Host"
+                  var state = ""
+                  var position = 0
+
+                  fun paint() {
+                      val color: Int
+                      val word: String
+                      when (state) {
+                          "available" -> { color = 0xFF3DDC84.toInt(); word = "● متاح" }
+                          "busy" -> { color = 0xFFFFA726.toInt(); word = "● مشغول" }
+                          "offline" -> { color = 0xFF9E9E9E.toInt(); word = "● غير متصل" }
+                          else -> { color = 0xFF9E9E9E.toInt(); word = "" }
+                      }
+                      label.setTextColor(color)
+                      label.text = if (position > 0) word + "  •  دورك رقم " + position else word
+                      val active = CloudStationRemote.active
+                      if (active) label.text = ""
+                      remote.text = when {
+                          active -> "Stop remote"
+                          position > 0 && state != "available" -> "خروج من الدور"
+                          state == "busy" -> "انتظر دوري"
+                          else -> "Remote"
+                      }
+                      remote.isEnabled = active || state != "offline"
+                  }
+
+                  fun play() {
+                      remote.isEnabled = false
+                      position = 0
+                      CloudStationRemote.startRemote(activity) { msg ->
+                          Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
+                          paint()
+                      }
+                  }
+
+                  lateinit var call: (String, String) -> Unit
+                  fun received(j: JSONObject) {
+                      state = j.optString("state", "")
+                      position = if (j.optBoolean("queued", false)) j.optInt("position", 0) else 0
+                      paint()
+                      if (activity.isFinishing || CloudStationRemote.active) return
+                      // Right after the code is entered the PlayStation opens by itself (not on a host phone).
+                      if (!autoStartDone) {
+                          autoStartDone = true
+                          val hostPrefs = activity.getSharedPreferences("cloudstation_host", Context.MODE_PRIVATE)
+                          if (state == "available" && hostPrefs.getString("hostKey", "").isNullOrEmpty()) {
+                              play()
+                              return
+                          }
+                      }
+                      if (position > 0 && state == "available") {
+                          if (!turnShown) {
+                              turnShown = true
+                              AlertDialog.Builder(activity)
+                                  .setTitle("جاء دورك")
+                                  .setMessage("البلايستيشن متاح الآن")
+                                  .setPositiveButton("العب الآن") { _, _ -> play() }
+                                  .setNegativeButton("لا") { _, _ -> call("/api/queue/leave", "POST") }
+                                  .show()
+                          }
+                      } else {
+                          turnShown = false
+                      }
+                  }
+                  call = { path, method ->
+                      val app = activity.applicationContext
+                      Thread {
+                          val body = if (method == "POST") JSONObject() else null
+                          val r = CloudStationGate.request(app, path, method, body, true)
+                          if (r != null && r.first == 200) main.post { if (!activity.isDestroyed) received(r.second) }
+                      }.start()
+                  }
+
                   remote.setOnClickListener {
                       if (CloudStationRemote.active) {
                           CloudStationRemote.stopRemote(activity)
-                          remote.text = "Remote"
+                          paint()
                           Toast.makeText(activity, "Remote stopped", Toast.LENGTH_SHORT).show()
+                      } else if (position > 0 && state != "available") {
+                          call("/api/queue/leave", "POST")
+                      } else if (state == "busy") {
+                          call("/api/queue/join", "POST")
                       } else {
-                          remote.isEnabled = false
-                          CloudStationRemote.startRemote(activity) { msg ->
-                              Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
-                              remote.text = if (CloudStationRemote.active) "Stop remote" else "Remote"
-                              remote.isEnabled = true
-                          }
+                          play()
                       }
                   }
-                  box.addView(remote)
-
-                  val host = Button(activity)
-                  host.text = "Host"
+                  row.addView(remote)
                   host.setOnClickListener {
                       activity.startActivity(Intent(activity, HostModeActivity::class.java))
                   }
-                  box.addView(host)
+                  row.addView(host)
 
                   for ((index, b) in listOf(remote, host).withIndex()) {
                       val pill = android.graphics.drawable.GradientDrawable()
@@ -1319,7 +1415,7 @@ jobs:
                       b.background = pill
                       b.setTextColor(0xFFFFFFFF.toInt())
                       b.isAllCaps = false
-                      val blp = LinearLayout.LayoutParams((130 * dp).toInt(), (46 * dp).toInt())
+                      val blp = LinearLayout.LayoutParams((140 * dp).toInt(), (46 * dp).toInt())
                       blp.marginStart = (6 * dp).toInt()
                       blp.marginEnd = (6 * dp).toInt()
                       b.layoutParams = blp
@@ -1334,6 +1430,16 @@ jobs:
                   val nav = activity.window.decorView.rootWindowInsets?.systemWindowInsetBottom ?: 0
                   lp.setMargins(0, 0, 0, m + nav)
                   content.addView(box, lp)
+
+                  val poll = object : Runnable {
+                      override fun run() {
+                          if (activity.isDestroyed) return
+                          if (box.windowVisibility == View.VISIBLE && !CloudStationRemote.active) call("/api/status", "GET")
+                          else paint()
+                          main.postDelayed(this, 5000)
+                      }
+                  }
+                  main.postDelayed(poll, 800)
               }
           }
           '''
@@ -1341,6 +1447,11 @@ jobs:
           HOSTACT = r'''package com.pylux.stream.cloudstation
 
           import android.app.Activity
+          import com.metallic.chiaki.discovery.DiscoveryManager
+          import com.metallic.chiaki.lib.DiscoveryHost
+          import com.metallic.chiaki.lib.DiscoveryService
+          import com.metallic.chiaki.lib.DiscoveryServiceOptions
+          import java.net.InetSocketAddress
           import android.graphics.Color
           import android.graphics.Typeface
           import android.os.Bundle
@@ -1434,9 +1545,30 @@ jobs:
                   noteLp.topMargin = dp(12)
                   root.addView(note, noteLp)
 
+                  if (ipInput.text.isEmpty()) findPs4(ipInput)
+
                   setContentView(root)
                   HostMode.listener = { refresh() }
                   refresh()
+              }
+
+              private var finder: DiscoveryService? = null
+
+              /** Fills in the address of the PS4 found on this network. */
+              private fun findPs4(input: EditText) {
+                  input.hint = "Searching for the PS4..."
+                  try {
+                      val onHosts: (List<DiscoveryHost>) -> Unit = { hosts ->
+                          val address = hosts.firstOrNull()?.hostAddr
+                          if (address != null) runOnUiThread { if (input.text.isEmpty()) input.setText(address) }
+                      }
+                      finder = DiscoveryService(DiscoveryServiceOptions(
+                          4UL, DiscoveryManager.DROP_PINGS, DiscoveryManager.PING_MS,
+                          InetSocketAddress("255.255.255.255", DiscoveryManager.PORT)
+                      ), onHosts)
+                  } catch (e: Exception) {
+                      input.hint = "PS4 IP address"
+                  }
               }
 
               private fun refresh() {
@@ -1446,6 +1578,8 @@ jobs:
               }
 
               override fun onDestroy() {
+                  finder?.dispose()
+                  finder = null
                   HostMode.listener = null
                   super.onDestroy()
               }
