@@ -1467,7 +1467,7 @@ jobs:
           import android.widget.LinearLayout
           import android.widget.TextView
           import coil.load
-          import com.metallic.chiaki.R
+          import com.pylux.stream.R
           import com.metallic.chiaki.lib.ConnectInfo
           import com.metallic.chiaki.stream.StreamActivity
 
