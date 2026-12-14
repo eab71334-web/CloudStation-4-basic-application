@@ -52,6 +52,7 @@ final class CloudStationGate: ObservableObject {
     @Published private(set) var muted = false
     @Published var errorMessage: String?
     @Published private(set) var remoteStatus = ""
+    @Published var remoteLaunch: RemoteLaunch?
     @Published private(set) var remoteActive = false
     /// Console credentials received from the host (used later to add the console to Pylux).
     private(set) var remoteConsole: RemoteConsole?
@@ -154,10 +155,30 @@ final class CloudStationGate: ObservableObject {
         remoteConsole = console
         remoteActive = true
         if addRemoteConsoleToPylux(console) {
-            remoteStatus = "Ready: tap the 127.0.0.1 console in the list"
+            remoteStatus = "Starting the game…"
+            openStream(console)
         } else {
             remoteStatus = "Connected, but the console could not be added to the list"
         }
+    }
+
+    private func openStream(_ c: RemoteConsole) {
+        guard let registKey = csDataFromHex(c.registKeyHex),
+              let rpKey = csDataFromHex(c.rpKeyHex) else { return }
+        let prefs = StreamPreferences.load()
+        let res = prefs.resolution
+        let info = StreamConnectInfo(
+            host: "127.0.0.1",
+            ps5: c.target >= 1000000,
+            registKey: registKey,
+            morning: rpKey,
+            videoWidth: UInt32(res.width),
+            videoHeight: UInt32(res.height),
+            videoMaxFps: UInt32(prefs.fps),
+            videoBitrate: UInt32(prefs.effectiveBitrate),
+            videoCodec: prefs.codec
+        )
+        remoteLaunch = RemoteLaunch(info: info, gameName: c.gameName, titleId: c.titleId)
     }
 
     func stopRemote() {
@@ -820,14 +841,66 @@ struct RemoteConsole {
     var registKeyHex: String
     var rpKeyHex: String
     var rpKeyType: Int
+    var gameName: String
+    var titleId: String
 
     init(json: [String: Any]) {
+        gameName = (json["gameName"] as? String) ?? ""
+        titleId = (json["titleId"] as? String) ?? ""
         nickname = (json["nickname"] as? String) ?? "PS4"
         macHex = (json["mac"] as? String) ?? ""
         target = (json["target"] as? Int) ?? 0
         registKeyHex = (json["registKey"] as? String) ?? ""
         rpKeyHex = (json["rpKey"] as? String) ?? ""
         rpKeyType = (json["rpKeyType"] as? Int) ?? 0
+    }
+}
+
+// MARK: - Running game card, then the stream
+
+struct RemoteLaunch: Identifiable {
+    let id = UUID()
+    let info: StreamConnectInfo
+    let gameName: String
+    let titleId: String
+}
+
+struct RemoteLaunchView: View {
+    let launch: RemoteLaunch
+    @State private var streaming = false
+
+    private var coverURL: URL? {
+        guard !launch.titleId.isEmpty else { return nil }
+        return URL(string: "https://store.playstation.com/store/api/chihiro/00_09_000/titlecontainer/US/en/999/\(launch.titleId)_00/image")
+    }
+
+    var body: some View {
+        if streaming {
+            StreamView(connectInfo: launch.info)
+        } else {
+            ZStack {
+                Color(red: 0.01, green: 0.04, blue: 0.09).ignoresSafeArea()
+                VStack(spacing: 18) {
+                    AsyncImage(url: coverURL) { image in
+                        image.resizable().scaledToFit()
+                    } placeholder: {
+                        Image("PyluxLogo").resizable().scaledToFit()
+                    }
+                    .frame(width: 220, height: 220)
+                    Text(launch.gameName.isEmpty ? "PlayStation" : launch.gameName)
+                        .font(.title2.bold())
+                        .foregroundColor(.white)
+                        .multilineTextAlignment(.center)
+                    Text("Starting…")
+                        .foregroundColor(Color(red: 0.0, green: 0.62, blue: 0.89))
+                }
+                .padding(24)
+            }
+            .task {
+                try? await Task.sleep(nanoseconds: 2_500_000_000)
+                streaming = true
+            }
+        }
     }
 }
 
@@ -857,7 +930,7 @@ struct RemoteOverlay: View {
                         }
                     }
                 } label: {
-                    Label(gate.remoteActive ? "Stop remote" : "Remote", systemImage: "cloud.fill")
+                    Label(gate.remoteActive ? "Stop remote" : "Remote", systemImage: "play.fill")
                         .font(.footnote.weight(.semibold))
                         .foregroundColor(.white)
                         .padding(.horizontal, 14)
@@ -880,6 +953,7 @@ struct RemoteOverlay: View {
         }
         .padding(16)
         .sheet(isPresented: $showHost) { HostModeView() }
+        .fullScreenCover(item: $gate.remoteLaunch) { RemoteLaunchView(launch: $0) }
     }
 }
 
@@ -894,6 +968,7 @@ final class HostModeModel: ObservableObject {
     @Published var consoleStatus = ""
     @Published var running = false
     private var host: RelayHost?
+    private var gameWatcher: Task<Void, Never>?
 
     func start(hostKey: String, ps4Host: String) {
         stop()
@@ -906,9 +981,25 @@ final class HostModeModel: ObservableObject {
         UIApplication.shared.isIdleTimerDisabled = true
         h.start()
         uploadConsole(hostKey: hostKey, ps4Host: ps4Host)
+        HostStore.current?.setDiscoveryActive(true)
+        gameWatcher = Task { [weak self] in
+            var last = ""
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                guard let self = self, !Task.isCancelled,
+                      let found = HostStore.current?.discoveredHosts.first(where: { $0.hostAddr == ps4Host }) else { continue }
+                let now = "\(found.runningAppTitleId ?? "")|\(found.runningAppName ?? "")"
+                if now != last {
+                    last = now
+                    self.uploadConsole(hostKey: hostKey, ps4Host: ps4Host)
+                }
+            }
+        }
     }
 
     func stop() {
+        gameWatcher?.cancel()
+        gameWatcher = nil
         host?.stop()
         host = nil
         running = false
@@ -933,7 +1024,10 @@ final class HostModeModel: ObservableObject {
             consoleStatus = "No registered console found. Register your PS4 in CloudStation-4 first."
             return
         }
+        let game = store.discoveredHosts.first(where: { $0.hostAddr == ps4Host })
         let body: [String: Any] = [
+            "gameName": game?.runningAppName ?? "",
+            "titleId": game?.runningAppTitleId ?? "",
             "nickname": reg.serverNickname ?? "PS4",
             "mac": csHexString(reg.serverMac),
             "target": reg.target,

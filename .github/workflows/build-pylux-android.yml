@@ -972,6 +972,14 @@ jobs:
           import com.metallic.chiaki.common.ManualHost
           import com.metallic.chiaki.common.ManualHostDao
           import com.metallic.chiaki.common.MacAddress
+          import com.metallic.chiaki.common.Preferences
+          import com.metallic.chiaki.discovery.DiscoveryManager
+          import com.metallic.chiaki.lib.ConnectInfo
+          import com.metallic.chiaki.lib.DiscoveryHost
+          import com.metallic.chiaki.lib.DiscoveryService
+          import com.metallic.chiaki.lib.DiscoveryServiceOptions
+          import com.metallic.chiaki.stream.StreamActivity
+          import java.net.InetSocketAddress
           import com.metallic.chiaki.common.RegisteredHost
           import com.metallic.chiaki.common.getDatabase
           import com.metallic.chiaki.lib.Target
@@ -1053,8 +1061,34 @@ jobs:
                           Log.e("CloudStation", "addConsole failed", e)
                           false
                       }
-                      say(if (ok) "Ready: tap the 127.0.0.1 console in the list" else "Connected, but the console could not be added")
+                      if (ok) {
+                          main.post { openStream(app, c.second) }
+                          say("Starting the game...")
+                      } else {
+                          say("Connected, but the console could not be added")
+                      }
                   }.start()
+              }
+
+              /** Shows the running game for a moment, then starts the stream. */
+              private fun openStream(app: Context, j: JSONObject) {
+                  try {
+                      val info = ConnectInfo(
+                          Target.fromValue(j.optInt("target", 0)).isPS5,
+                          "127.0.0.1",
+                          csHexToBytes(j.optString("registKey", "")),
+                          csHexToBytes(j.optString("rpKey", "")),
+                          Preferences(app).videoProfile
+                      )
+                      val i = Intent(app, NowPlayingActivity::class.java)
+                      i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                      i.putExtra(StreamActivity.EXTRA_CONNECT_INFO, info)
+                      i.putExtra("gameName", j.optString("gameName", ""))
+                      i.putExtra("titleId", j.optString("titleId", ""))
+                      app.startActivity(i)
+                  } catch (e: Exception) {
+                      Log.e("CloudStation", "openStream failed", e)
+                  }
               }
 
               fun stopRemote(ctx: Context) {
@@ -1157,10 +1191,45 @@ jobs:
                   host = h
                   running = true
                   h.start()
+                  gameName = ""
+                  titleId = ""
                   uploadConsole(ctx.applicationContext, hostKey)
+                  watchGame(ctx.applicationContext, hostKey, ps4Ip)
+              }
+
+              @Volatile private var gameName = ""
+              @Volatile private var titleId = ""
+              private var watcher: DiscoveryService? = null
+
+              /** Asks the PS4 which game is open and shares it again whenever it changes. */
+              private fun watchGame(app: Context, hostKey: String, ps4Ip: String) {
+                  Thread {
+                      try {
+                          val onHosts: (List<DiscoveryHost>) -> Unit = { hosts ->
+                              val found = hosts.firstOrNull()
+                              if (found != null) {
+                                  val name = found.runningAppName ?: ""
+                                  val id = found.runningAppTitleid ?: ""
+                                  if (name != gameName || id != titleId) {
+                                      gameName = name
+                                      titleId = id
+                                      uploadConsole(app, hostKey)
+                                  }
+                              }
+                          }
+                          val service = DiscoveryService(DiscoveryServiceOptions(
+                              1UL, DiscoveryManager.DROP_PINGS, 3000UL, InetSocketAddress(ps4Ip, DiscoveryManager.PORT)
+                          ), onHosts)
+                          if (running) watcher = service else service.dispose()
+                      } catch (e: Exception) {
+                          Log.e("CloudStation", "game watcher failed", e)
+                      }
+                  }.start()
               }
 
               fun stop() {
+                  watcher?.dispose()
+                  watcher = null
                   host?.stop()
                   host = null
                   running = false
@@ -1185,6 +1254,8 @@ jobs:
                           body.put("registKey", csBytesToHex(reg.rpRegistKey))
                           body.put("rpKey", csBytesToHex(reg.rpKey))
                           body.put("rpKeyType", reg.rpKeyType)
+                      body.put("gameName", gameName)
+                      body.put("titleId", titleId)
                           val conn = URL(CloudStationGate.SERVER + "/host/console").openConnection() as HttpURLConnection
                           conn.requestMethod = "POST"
                           conn.connectTimeout = 60000
@@ -1241,13 +1312,27 @@ jobs:
                   }
                   box.addView(host)
 
+                  for ((index, b) in listOf(remote, host).withIndex()) {
+                      val pill = android.graphics.drawable.GradientDrawable()
+                      pill.cornerRadius = 24 * dp
+                      pill.setColor(if (index == 0) 0xFF009FE3.toInt() else 0xFF1C2638.toInt())
+                      b.background = pill
+                      b.setTextColor(0xFFFFFFFF.toInt())
+                      b.isAllCaps = false
+                      val blp = LinearLayout.LayoutParams((130 * dp).toInt(), (46 * dp).toInt())
+                      blp.marginStart = (6 * dp).toInt()
+                      blp.marginEnd = (6 * dp).toInt()
+                      b.layoutParams = blp
+                  }
+
                   val lp = FrameLayout.LayoutParams(
                       ViewGroup.LayoutParams.WRAP_CONTENT,
                       ViewGroup.LayoutParams.WRAP_CONTENT,
                       Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
                   )
                   val m = (16 * dp).toInt()
-                  lp.setMargins(0, 0, 0, m)
+                  val nav = activity.window.decorView.rootWindowInsets?.systemWindowInsetBottom ?: 0
+                  lp.setMargins(0, 0, 0, m + nav)
                   content.addView(box, lp)
               }
           }
@@ -1367,7 +1452,93 @@ jobs:
           }
           '''
 
-          for name, text in (("Relay.kt", RELAY), ("CloudStationRemote.kt", REMOTE), ("HostModeActivity.kt", HOSTACT)):
+          NOWACT = r'''package com.pylux.stream.cloudstation
+
+          import android.app.Activity
+          import android.content.Intent
+          import android.graphics.Color
+          import android.graphics.Typeface
+          import android.os.Bundle
+          import android.os.Handler
+          import android.os.Looper
+          import android.view.Gravity
+          import android.view.ViewGroup
+          import android.widget.ImageView
+          import android.widget.LinearLayout
+          import android.widget.TextView
+          import coil.load
+          import com.metallic.chiaki.R
+          import com.metallic.chiaki.lib.ConnectInfo
+          import com.metallic.chiaki.stream.StreamActivity
+
+          class NowPlayingActivity : Activity() {
+              private val handler = Handler(Looper.getMainLooper())
+              private var go: Runnable? = null
+
+              private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  val info = intent.getParcelableExtra<ConnectInfo>(StreamActivity.EXTRA_CONNECT_INFO)
+                  if (info == null) {
+                      finish()
+                      return
+                  }
+                  val name = intent.getStringExtra("gameName") ?: ""
+                  val id = intent.getStringExtra("titleId") ?: ""
+
+                  val root = LinearLayout(this)
+                  root.orientation = LinearLayout.VERTICAL
+                  root.gravity = Gravity.CENTER
+                  root.setBackgroundColor(Color.rgb(2, 9, 23))
+                  root.setPadding(dp(24), dp(24), dp(24), dp(24))
+
+                  val image = ImageView(this)
+                  image.adjustViewBounds = true
+                  image.scaleType = ImageView.ScaleType.FIT_CENTER
+                  root.addView(image, LinearLayout.LayoutParams(dp(220), dp(220)))
+                  if (id.isNotEmpty()) {
+                      image.load("https://store.playstation.com/store/api/chihiro/00_09_000/titlecontainer/US/en/999/" + id + "_00/image") {
+                          placeholder(R.drawable.pylux_logo)
+                          error(R.drawable.pylux_logo)
+                      }
+                  } else {
+                      image.setImageResource(R.drawable.pylux_logo)
+                  }
+
+                  val title = TextView(this)
+                  title.text = if (name.isNotEmpty()) name else "PlayStation"
+                  title.textSize = 22f
+                  title.typeface = Typeface.DEFAULT_BOLD
+                  title.setTextColor(Color.WHITE)
+                  title.gravity = Gravity.CENTER
+                  val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                  lp.topMargin = dp(20)
+                  root.addView(title, lp)
+
+                  val sub = TextView(this)
+                  sub.text = "Starting..."
+                  sub.setTextColor(Color.rgb(0, 160, 228))
+                  sub.gravity = Gravity.CENTER
+                  root.addView(sub, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+                  setContentView(root)
+
+                  go = Runnable {
+                      startActivity(Intent(this, StreamActivity::class.java).putExtra(StreamActivity.EXTRA_CONNECT_INFO, info))
+                      finish()
+                  }
+                  handler.postDelayed(go!!, 2500)
+              }
+
+              override fun onDestroy() {
+                  go?.let { handler.removeCallbacks(it) }
+                  super.onDestroy()
+              }
+          }
+          '''
+
+          for name, text in (("NowPlayingActivity.kt", NOWACT), ("Relay.kt", RELAY), ("CloudStationRemote.kt", REMOTE), ("HostModeActivity.kt", HOSTACT)):
               open(os.path.join(src_dir, name), "w", encoding="utf-8").write(text)
               print("wrote", name)
 
@@ -1394,6 +1565,10 @@ jobs:
               snippet = (
                   '        <activity\n'
                   '            android:name="com.pylux.stream.cloudstation.HostModeActivity"\n'
+                  '            android:exported="false"\n'
+                  '            android:theme="@android:style/Theme.Material.NoActionBar" />\n'
+                  '        <activity\n'
+                  '            android:name="com.pylux.stream.cloudstation.NowPlayingActivity"\n'
                   '            android:exported="false"\n'
                   '            android:theme="@android:style/Theme.Material.NoActionBar" />\n'
               )

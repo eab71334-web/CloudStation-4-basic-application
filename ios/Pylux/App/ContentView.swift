@@ -27,11 +27,6 @@ struct ContentView: View {
                     }
                     .environmentObject(hostStore)
                     .tag(0)
-
-                    CloudPlayView(npssoToken: npsso) {
-                        showAccountView = true
-                    }
-                    .tag(1)
                 }
                 .tabViewStyle(.page(indexDisplayMode: .never))
             }
@@ -110,7 +105,6 @@ struct ContentView: View {
             HStack(spacing: 0) {
                 HStack(spacing: 0) {
                     modeButton(icon: "gamecontroller.fill", tab: 0)
-                    modeButton(icon: "cloud.fill", tab: 1)
                 }
                 .padding(.horizontal, 3)
                 .frame(height: 46)

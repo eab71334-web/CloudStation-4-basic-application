@@ -80,7 +80,7 @@ class MainActivity : AppCompatActivity()
 		observeViewModel()
 
 		// Restore last selected tab
-		val lastTab = preferences.getLastMainTab()
+		val lastTab = 0 // cloud tab removed
 		if (lastTab in 0..1) {
 			binding.viewPager.setCurrentItem(lastTab, false)
 			currentPage = lastTab
@@ -115,6 +115,7 @@ class MainActivity : AppCompatActivity()
 		binding.remotePlayButton.setOnClickListener {
 			binding.viewPager.setCurrentItem(0, true)
 		}
+		binding.cloudPlayButton.visibility = View.GONE
 		binding.cloudPlayButton.setOnClickListener {
 			binding.viewPager.setCurrentItem(1, true)
 		}
@@ -529,7 +530,7 @@ class MainActivity : AppCompatActivity()
 
 	private inner class ViewPagerAdapter(activity: AppCompatActivity) : FragmentStateAdapter(activity)
 	{
-		override fun getItemCount(): Int = 2
+		override fun getItemCount(): Int = 1
 
 		override fun createFragment(position: Int): Fragment
 		{
