@@ -1310,7 +1310,7 @@ jobs:
                   box.addView(label)
 
                   val row = LinearLayout(activity)
-                  row.orientation = LinearLayout.HORIZONTAL
+                  row.orientation = LinearLayout.VERTICAL
                   box.addView(row)
 
                   val remote = Button(activity)
@@ -1416,19 +1416,19 @@ jobs:
                       b.setTextColor(0xFFFFFFFF.toInt())
                       b.isAllCaps = false
                       val blp = LinearLayout.LayoutParams((140 * dp).toInt(), (46 * dp).toInt())
-                      blp.marginStart = (6 * dp).toInt()
-                      blp.marginEnd = (6 * dp).toInt()
+                      blp.topMargin = (8 * dp).toInt()
                       b.layoutParams = blp
                   }
 
                   val lp = FrameLayout.LayoutParams(
                       ViewGroup.LayoutParams.WRAP_CONTENT,
                       ViewGroup.LayoutParams.WRAP_CONTENT,
-                      Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                      Gravity.BOTTOM or Gravity.START
                   )
                   val m = (16 * dp).toInt()
                   val nav = activity.window.decorView.rootWindowInsets?.systemWindowInsetBottom ?: 0
-                  lp.setMargins(0, 0, 0, m + nav)
+                  lp.setMargins(m, 0, m, m + nav)
+                  lp.marginStart = m
                   content.addView(box, lp)
 
                   val poll = object : Runnable {
