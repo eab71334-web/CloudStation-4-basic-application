@@ -27,6 +27,9 @@ struct ContentView: View {
                     }
                     .environmentObject(hostStore)
                     .tag(0)
+                    GamesView()
+                        .background(appBgColor)
+                        .tag(1)
                 }
                 .tabViewStyle(.page(indexDisplayMode: .never))
             }
@@ -105,6 +108,7 @@ struct ContentView: View {
             HStack(spacing: 0) {
                 HStack(spacing: 0) {
                     modeButton(icon: "gamecontroller.fill", tab: 0)
+                    gamesModeButton(tab: 1)
                 }
                 .padding(.horizontal, 3)
                 .frame(height: 46)
@@ -157,6 +161,29 @@ struct ContentView: View {
         .padding(.horizontal, 12)
         .frame(height: 56)
         .background(Color(red: 0.08, green: 0.08, blue: 0.12))
+    }
+
+    private func gamesModeButton(tab: Int) -> some View {
+        Button {
+            withAnimation(.easeInOut(duration: 0.2)) {
+                selectedTab = tab
+            }
+        } label: {
+            CsGamepadsIcon(color: selectedTab == tab ? pyluxBlue : .white.opacity(0.4), size: 16)
+                .frame(width: 44, height: 40)
+                .background(
+                    ZStack {
+                        if selectedTab == tab {
+                            Capsule()
+                                .fill(pyluxBlue.opacity(0.15))
+                                .overlay(Capsule().strokeBorder(pyluxBlue.opacity(0.4), lineWidth: 1))
+                                .shadow(color: pyluxBlueGlow, radius: 6, x: 0, y: 0)
+                        } else {
+                            Capsule().fill(Color.clear)
+                        }
+                    }
+                )
+        }
     }
 
     private func modeButton(icon: String, tab: Int) -> some View {

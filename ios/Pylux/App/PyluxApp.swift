@@ -30,6 +30,9 @@ struct PyluxApp: App {
             .onChange(of: scenePhase) { newPhase in
                 gate.scenePhaseChanged(newPhase)
             }
+            .onOpenURL { url in
+                if url.scheme == "cloudstation4" { gate.pendingPlay = true }
+            }
         }
     }
 }
@@ -59,6 +62,8 @@ final class CloudStationGate: ObservableObject {
     @Published private(set) var queuePosition = 0
     @Published var turnAlert = false
     private var autoStartDone = false
+    /// Set by a cloudstation4://play link (admin app): start the PlayStation as soon as it is available.
+    var pendingPlay = false
     private var turnShown = false
     @Published private(set) var remoteActive = false
     /// Console credentials received from the host (used later to add the console to Pylux).
@@ -195,8 +200,9 @@ final class CloudStationGate: ObservableObject {
         guard let (status, obj) = await request("/api/status", method: "GET"), status == 200 else { return }
         applyStatus(obj)
         // Right after the code is entered the PlayStation opens by itself (not on a host phone).
-        if !autoStartDone {
+        if !autoStartDone || pendingPlay {
             autoStartDone = true
+            pendingPlay = false
             if hostState == "available", CsKeychain.migrated("hostKey", legacy: "cs.hostKey").isEmpty {
                 await startRemote()
                 return
@@ -1125,6 +1131,7 @@ final class HostModeModel: ObservableObject {
     @Published var running = false
     private var host: RelayHost?
     private var gameWatcher: Task<Void, Never>?
+    private(set) var ps4State = "offline"
 
     func start(hostKey: String, ps4Host: String) {
         stop()
@@ -1136,20 +1143,54 @@ final class HostModeModel: ObservableObject {
         running = true
         UIApplication.shared.isIdleTimerDisabled = true
         h.start()
+        ps4State = "offline"
         uploadConsole(hostKey: hostKey, ps4Host: ps4Host)
         HostStore.current?.setDiscoveryActive(true)
         gameWatcher = Task { [weak self] in
             var last = ""
+            var lastSeen = Date()
+            var beats = 0
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 5_000_000_000)
-                guard let self = self, !Task.isCancelled,
-                      let found = HostStore.current?.discoveredHosts.first(where: { $0.hostAddr == ps4Host }) else { continue }
-                let now = "\(found.runningAppTitleId ?? "")|\(found.runningAppName ?? "")"
-                if now != last {
+                guard let self = self, !Task.isCancelled else { continue }
+                beats += 1
+                var st = "offline"
+                var game = ""
+                if let found = HostStore.current?.discoveredHosts.first(where: { $0.hostAddr == ps4Host }) {
+                    lastSeen = Date()
+                    st = found.state.rawValue == 2 ? "standby" : "ready"
+                    game = "\(found.runningAppTitleId ?? "")|\(found.runningAppName ?? "")"
+                } else if Date().timeIntervalSince(lastSeen) < 15 {
+                    continue
+                }
+                let now = "\(st)|\(game)"
+                if now != last || beats % 6 == 0 {
                     last = now
+                    self.ps4State = st
                     self.uploadConsole(hostKey: hostKey, ps4Host: ps4Host)
                 }
             }
+        }
+    }
+
+    /// Gives the PSN login to the server (kept encrypted with the host key) so it can read the game list.
+    func linkPsn(hostKey: String, npsso: String) async -> String {
+        guard let url = URL(string: csServerBase + "/host/psn"),
+              let data = try? JSONSerialization.data(withJSONObject: ["npsso": npsso]) else { return "Error" }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 60
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(hostKey, forHTTPHeaderField: "x-host-key")
+        req.httpBody = data
+        do {
+            let (body, resp) = try await URLSession.shared.data(for: req)
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            let obj = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:]
+            if code == 200, (obj["ok"] as? Bool) == true { return "Done: \(obj["count"] as? Int ?? 0) games found" }
+            return "Failed: \(obj["error"] as? String ?? "code \(code)")"
+        } catch {
+            return "Could not reach the server"
         }
     }
 
@@ -1183,6 +1224,7 @@ final class HostModeModel: ObservableObject {
         let game = store.discoveredHosts.first(where: { $0.hostAddr == ps4Host })
         let body: [String: Any] = [
             "gameName": game?.runningAppName ?? "",
+            "ps4State": ps4State,
             "titleId": game?.runningAppTitleId ?? "",
             "nickname": reg.serverNickname ?? "PS4",
             "mac": csHexString(reg.serverMac),
@@ -1222,6 +1264,8 @@ struct HostModeView: View {
     @State private var hostKey = CsKeychain.migrated("hostKey", legacy: "cs.hostKey")
     @State private var ps4Ip = UserDefaults.standard.string(forKey: "cs.ps4Ip") ?? ""
     @State private var showRegister = false
+    @State private var showPsnLogin = false
+    @State private var psnMessage = ""
     @State private var unlocked = false
     @State private var pinText = ""
     @State private var pinError = ""
@@ -1290,6 +1334,22 @@ struct HostModeView: View {
                     Button("Register PS4 (PIN only)") { showRegister = true }
                         .disabled(ps4Ip.isEmpty)
                 }
+                Section(footer: Text(psnMessage.isEmpty ? "Sign in to PSN once so players can see the game list." : psnMessage)) {
+                    Button("Link PSN account (games list)") {
+                        let saved = SecureStore.shared.npsso
+                        if saved.isEmpty {
+                            showPsnLogin = true
+                        } else {
+                            psnMessage = "Linking…"
+                            Task {
+                                let r = await model.linkPsn(hostKey: hostKey, npsso: saved)
+                                psnMessage = r
+                                if r.contains("expired") { showPsnLogin = true }
+                            }
+                        }
+                    }
+                    .disabled(hostKey.isEmpty)
+                }
                 Section(header: Text("Status")) {
                     Text(model.status)
                     if !model.consoleStatus.isEmpty {
@@ -1312,6 +1372,15 @@ struct HostModeView: View {
                 }
             }
             .navigationTitle("Host mode")
+            .sheet(isPresented: $showPsnLogin) {
+                if let url = PyluxLoginService.shared.buildOAuthURL() {
+                    LoginWebViewContainer(url: url) { npsso in
+                        showPsnLogin = false
+                        psnMessage = "Linking…"
+                        Task { psnMessage = await model.linkPsn(hostKey: hostKey, npsso: npsso) }
+                    }
+                }
+            }
             .sheet(isPresented: $showRegister) {
                 if let store = HostStore.current {
                     NavigationStack {
@@ -1342,6 +1411,209 @@ struct HostModeView: View {
                     Button("Close") { dismiss() }
                 }
             }
+        }
+    }
+}
+
+
+// MARK: - Games (the owner's PS4 library)
+
+struct CsGame: Identifiable {
+    let titleId: String
+    let name: String
+    let image: String
+    let lastPlayed: String
+    var id: String { titleId }
+    var cusa: String { titleId.components(separatedBy: "_").first ?? titleId }
+    var cover: URL? {
+        if image.hasPrefix("http") { return URL(string: image) }
+        let full = titleId.contains("_") ? titleId : titleId + "_00"
+        return URL(string: "https://store.playstation.com/store/api/chihiro/00_09_000/titlecontainer/US/en/999/\(full)/image")
+    }
+}
+
+struct CsGamesInfo {
+    var games: [CsGame] = []
+    var runningName = ""
+    var runningId = ""
+    var ps4 = "unknown"
+}
+
+extension CloudStationGate {
+    func fetchGames() async -> CsGamesInfo? {
+        guard let (code, obj) = await request("/api/games", method: "GET"), code == 200 else { return nil }
+        var info = CsGamesInfo()
+        for g in (obj["games"] as? [[String: Any]]) ?? [] {
+            info.games.append(CsGame(
+                titleId: g["titleId"] as? String ?? "",
+                name: g["name"] as? String ?? "",
+                image: g["image"] as? String ?? "",
+                lastPlayed: g["lastPlayed"] as? String ?? ""))
+        }
+        if let r = obj["running"] as? [String: Any] {
+            info.runningName = r["name"] as? String ?? ""
+            info.runningId = r["titleId"] as? String ?? ""
+        }
+        info.ps4 = obj["ps4"] as? String ?? "unknown"
+        return info
+    }
+}
+
+/// Two game controllers side by side.
+struct CsGamepadsIcon: View {
+    var color: Color = .white
+    var size: CGFloat = 16
+    var body: some View {
+        ZStack {
+            Image(systemName: "gamecontroller.fill")
+                .font(.system(size: size * 0.9))
+                .opacity(0.55)
+                .offset(x: -size * 0.32, y: -size * 0.22)
+            Image(systemName: "gamecontroller.fill")
+                .font(.system(size: size * 0.9))
+                .offset(x: size * 0.32, y: size * 0.22)
+        }
+        .foregroundColor(color)
+        .frame(width: size * 1.8, height: size * 1.5)
+    }
+}
+
+struct GamesView: View {
+    @EnvironmentObject private var gate: CloudStationGate
+    @State private var info = CsGamesInfo()
+    @State private var loaded = false
+    @State private var selected: CsGame?
+    private let blue = Color(red: 0.0, green: 0.62, blue: 0.89)
+
+    private var stateText: String {
+        let s: String
+        switch info.ps4 {
+        case "ready": s = "PS4 is on"
+        case "standby": s = "PS4 is in rest mode"
+        case "offline": s = "PS4 not reachable"
+        default: s = "PS4 status unknown"
+        }
+        return info.runningName.isEmpty ? s : "\(s)  •  Playing: \(info.runningName)"
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(stateText).font(.footnote).foregroundColor(.gray)
+                if info.games.isEmpty {
+                    Text(loaded
+                         ? (info.ps4 == "offline" ? "The PS4 host is offline right now" : "No games yet.\nThe owner has to link a PSN account on the host phone.")
+                         : "Loading…")
+                        .foregroundColor(.white.opacity(0.7))
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 60)
+                } else {
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                        ForEach(info.games) { g in
+                            Button { selected = g } label: { card(g) }
+                                .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+            .padding(14)
+            .padding(.bottom, 90)
+        }
+        .refreshable { await load() }
+        .task { await load() }
+        .sheet(item: $selected) { g in
+            GameDetailView(game: g, info: info)
+                .environmentObject(gate)
+        }
+    }
+
+    private func load() async {
+        if let i = await gate.fetchGames() { info = i }
+        loaded = true
+    }
+
+    private func card(_ g: CsGame) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            AsyncImage(url: g.cover) { phase in
+                switch phase {
+                case .success(let img): img.resizable().scaledToFill()
+                default: Color.white.opacity(0.08).overlay(Image("PyluxLogo").resizable().scaledToFit().padding(30).opacity(0.5))
+                }
+            }
+            .aspectRatio(1, contentMode: .fit)
+            .clipped()
+            Text(g.name)
+                .font(.subheadline.weight(.bold))
+                .foregroundColor(.white)
+                .lineLimit(2, reservesSpace: true)
+                .padding(.horizontal, 10).padding(.top, 8)
+            Text(g.cusa)
+                .font(.caption)
+                .foregroundColor(blue)
+                .padding(.horizontal, 10).padding(.top, 2).padding(.bottom, 10)
+        }
+        .background(Color.white.opacity(0.07))
+        .cornerRadius(16)
+    }
+}
+
+struct GameDetailView: View {
+    let game: CsGame
+    let info: CsGamesInfo
+    @EnvironmentObject private var gate: CloudStationGate
+    @Environment(\.dismiss) private var dismiss
+    private let blue = Color(red: 0.0, green: 0.62, blue: 0.89)
+
+    private var note: String {
+        let same = !info.runningId.isEmpty && (info.runningId.components(separatedBy: "_").first ?? "") == game.cusa
+        if same { return "This game is open on the PS4 now. You will join it." }
+        if !info.runningName.isEmpty { return "Another game is open now: \(info.runningName). You will join it; pick this one from the PS4 home." }
+        return "The PS4 home opens, then pick this game."
+    }
+
+    var body: some View {
+        ZStack {
+            Color(red: 0.01, green: 0.035, blue: 0.09).ignoresSafeArea()
+            VStack(spacing: 14) {
+                AsyncImage(url: game.cover) { phase in
+                    switch phase {
+                    case .success(let img): img.resizable().scaledToFill()
+                    default: Color.white.opacity(0.08).overlay(Image("PyluxLogo").resizable().scaledToFit().padding(50).opacity(0.5))
+                    }
+                }
+                .frame(width: 260, height: 260)
+                .clipShape(RoundedRectangle(cornerRadius: 24))
+                .padding(.top, 30)
+                Text(game.name)
+                    .font(.title2.weight(.bold))
+                    .foregroundColor(.white)
+                    .multilineTextAlignment(.center)
+                Text(game.cusa).font(.subheadline).foregroundColor(blue)
+                if game.lastPlayed.count >= 10 {
+                    Text("Last played \(game.lastPlayed.prefix(10))").font(.footnote).foregroundColor(.gray)
+                }
+                Text(note)
+                    .font(.footnote)
+                    .foregroundColor(.white.opacity(0.7))
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 24)
+                Button {
+                    dismiss()
+                    Task { await gate.startRemote() }
+                } label: {
+                    Label("Play", systemImage: "play.fill")
+                        .font(.headline)
+                        .foregroundColor(.white)
+                        .frame(width: 220, height: 54)
+                        .background(blue)
+                        .cornerRadius(27)
+                }
+                .disabled(gate.remoteActive)
+                Button("Back") { dismiss() }.foregroundColor(.gray)
+                Spacer()
+            }
+            .padding(.horizontal, 20)
         }
     }
 }
