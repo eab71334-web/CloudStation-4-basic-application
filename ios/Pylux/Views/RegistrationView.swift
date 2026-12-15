@@ -29,6 +29,8 @@ enum ConsoleVersion: String, CaseIterable, Identifiable {
 
 struct RegistrationView: View {
     @ObservedObject var hostStore: HostStore
+    var presetHost: String? = nil
+    var onRegistered: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
 
     @State private var host = "255.255.255.255"
@@ -41,6 +43,14 @@ struct RegistrationView: View {
     @State private var resultMessage: String?
     @State private var registSuccess = false
     @State private var registService: PyluxRegistService?
+
+    private func applyPreset() {
+        if let h = presetHost, !h.isEmpty {
+            host = h
+            broadcast = false
+        }
+        psnId = UserDefaults.standard.string(forKey: "cs.accountId") ?? psnId
+    }
 
     var body: some View {
         ScrollView {
@@ -172,6 +182,7 @@ struct RegistrationView: View {
             }
             .padding()
         }
+        .onAppear { applyPreset() }
         .navigationTitle("Register Console")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -224,6 +235,8 @@ struct RegistrationView: View {
             switch result {
             case .success:
                 registSuccess = true
+                if consoleVersion != .ps4LT7 { UserDefaults.standard.set(psnId, forKey: "cs.accountId") }
+                onRegistered?()
                 resultMessage = "Registration successful!"
                 if let hd = hostData {
                     let registered = RegisteredHost(

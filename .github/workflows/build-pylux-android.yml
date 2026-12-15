@@ -1447,6 +1447,8 @@ jobs:
           HOSTACT = r'''package com.pylux.stream.cloudstation
 
           import android.app.Activity
+          import com.metallic.chiaki.regist.RegistActivity
+          import android.content.Intent
           import com.metallic.chiaki.discovery.DiscoveryManager
           import com.metallic.chiaki.lib.DiscoveryHost
           import com.metallic.chiaki.lib.DiscoveryService
@@ -1519,6 +1521,24 @@ jobs:
                   consoleView.textSize = 13f
                   root.addView(consoleView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
+                  val registerButton = Button(this)
+                  registerButton.text = "Register PS4 (PIN only)"
+                  registerButton.setOnClickListener {
+                      val ip = ipInput.text.toString().trim()
+                      if (ip.isEmpty()) {
+                          android.widget.Toast.makeText(this, "Waiting for the PS4 address...", android.widget.Toast.LENGTH_SHORT).show()
+                      } else {
+                          afterRegister = { button.performClick() }
+                          startActivityForResult(
+                              Intent(this, RegistActivity::class.java)
+                                  .putExtra(RegistActivity.EXTRA_HOST, ip)
+                                  .putExtra(RegistActivity.EXTRA_BROADCAST, false),
+                              77
+                          )
+                      }
+                  }
+                  root.addView(registerButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
                   button = Button(this)
                   val buttonLp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                   buttonLp.topMargin = dp(20)
@@ -1550,6 +1570,17 @@ jobs:
                   setContentView(root)
                   HostMode.listener = { refresh() }
                   refresh()
+              }
+
+              private var afterRegister: (() -> Unit)? = null
+
+              override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+                  super.onActivityResult(requestCode, resultCode, data)
+                  if (requestCode == 77 && resultCode == RESULT_OK) {
+                      // The PS4 is registered: start hosting by itself (when it is not already running).
+                      if (!HostMode.running) afterRegister?.invoke()
+                  }
+                  afterRegister = null
               }
 
               private var finder: DiscoveryService? = null

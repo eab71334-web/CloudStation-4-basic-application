@@ -48,6 +48,8 @@ class RegistActivity: AppCompatActivity(), RevealActivity
 
 		binding.hostEditText.setText(intent.getStringExtra(EXTRA_HOST) ?: "255.255.255.255")
 		binding.broadcastCheckBox.isChecked = intent.getBooleanExtra(EXTRA_BROADCAST, true)
+		// Remembered from the last registration, so only the PIN has to be typed.
+		binding.psnIdEditText.setText(getSharedPreferences("cloudstation_host", MODE_PRIVATE).getString("accountId", ""))
 
 		binding.registButton.setOnClickListener { doRegist() }
 
@@ -129,6 +131,9 @@ class RegistActivity: AppCompatActivity(), RevealActivity
 			RegistViewModel.ConsoleVersion.PS4_LT_7 -> Target.PS4_8
 		}
 
+		if(ps4Version != RegistViewModel.ConsoleVersion.PS4_LT_7)
+			getSharedPreferences("cloudstation_host", MODE_PRIVATE).edit().putString("accountId", psnId).apply()
+
 		val registInfo = RegistInfo(target, host, broadcast, psnOnlineId, psnAccountId, pin.toInt())
 
 		Intent(this, RegistExecuteActivity::class.java).also {
@@ -152,6 +157,9 @@ class RegistActivity: AppCompatActivity(), RevealActivity
 	{
 		super.onActivityResult(requestCode, resultCode, data)
 		if(requestCode == REQUEST_REGIST && resultCode == RESULT_OK)
+		{
+			setResult(RESULT_OK)
 			finish()
+		}
 	}
 }

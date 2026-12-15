@@ -1161,6 +1161,7 @@ struct HostModeView: View {
     @ObservedObject private var model = HostModeModel.shared
     @State private var hostKey = UserDefaults.standard.string(forKey: "cs.hostKey") ?? ""
     @State private var ps4Ip = UserDefaults.standard.string(forKey: "cs.ps4Ip") ?? ""
+    @State private var showRegister = false
 
     var body: some View {
         NavigationStack {
@@ -1171,6 +1172,10 @@ struct HostModeView: View {
                     TextField("PS4 IP address", text: $ps4Ip)
                         .keyboardType(.numbersAndPunctuation)
                         .textInputAutocapitalization(.never)
+                }
+                Section(footer: Text("Only the PIN from the PS4 is needed. The address and Account ID are remembered.")) {
+                    Button("Register PS4 (PIN only)") { showRegister = true }
+                        .disabled(ps4Ip.isEmpty)
                 }
                 Section(header: Text("Status")) {
                     Text(model.status)
@@ -1194,6 +1199,20 @@ struct HostModeView: View {
                 }
             }
             .navigationTitle("Host mode")
+            .sheet(isPresented: $showRegister) {
+                if let store = HostStore.current {
+                    NavigationStack {
+                        RegistrationView(hostStore: store, presetHost: ps4Ip) {
+                            // The PS4 is registered: start hosting by itself.
+                            if !model.running && !hostKey.isEmpty && !ps4Ip.isEmpty {
+                                UserDefaults.standard.set(hostKey, forKey: "cs.hostKey")
+                                UserDefaults.standard.set(ps4Ip, forKey: "cs.ps4Ip")
+                                model.start(hostKey: hostKey, ps4Host: ps4Ip)
+                            }
+                        }
+                    }
+                }
+            }
             .task {
                 guard ps4Ip.isEmpty else { return }
                 HostStore.current?.setDiscoveryActive(true)
