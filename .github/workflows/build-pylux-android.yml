@@ -1352,6 +1352,25 @@ jobs:
                   var state = ""
                   var position = 0
 
+                  val banner = LinearLayout(activity)
+                  banner.orientation = LinearLayout.HORIZONTAL
+                  banner.gravity = Gravity.CENTER_VERTICAL
+                  banner.setPadding((14 * dp).toInt(), (6 * dp).toInt(), (8 * dp).toInt(), (6 * dp).toInt())
+                  banner.visibility = View.GONE
+                  val bannerText = TextView(activity)
+                  bannerText.textSize = 15f
+                  bannerText.setTextColor(0xFFFFFFFF.toInt())
+                  bannerText.typeface = android.graphics.Typeface.DEFAULT_BOLD
+                  banner.addView(bannerText, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                  val bannerBtn = Button(activity)
+                  bannerBtn.isAllCaps = false
+                  bannerBtn.setTextColor(0xFFFFFFFF.toInt())
+                  val bb = android.graphics.drawable.GradientDrawable()
+                  bb.cornerRadius = 20 * dp
+                  bb.setColor(0x33FFFFFF)
+                  bannerBtn.background = bb
+                  banner.addView(bannerBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, (40 * dp).toInt()))
+
                   fun paint() {
                       val color: Int
                       val word: String
@@ -1372,6 +1391,25 @@ jobs:
                           else -> "Remote"
                       }
                       remote.isEnabled = active || state != "offline"
+                      val bg = android.graphics.drawable.GradientDrawable()
+                      bg.cornerRadius = 16 * dp
+                      when {
+                          active || state.isEmpty() -> banner.visibility = View.GONE
+                          state == "offline" -> {
+                              bg.setColor(0xE6616873.toInt())
+                              bannerText.text = "● PS4 غير متصل"
+                              bannerBtn.visibility = View.GONE
+                              banner.visibility = View.VISIBLE
+                          }
+                          else -> {
+                              bg.setColor(if (state == "available") 0xE61E9E5A.toInt() else 0xE6C77B12.toInt())
+                              bannerText.text = if (state == "available") "● PS4 موجود" else "● PS4 موجود - مشغول"
+                              bannerBtn.text = if (state == "available") "دخول" else if (position > 0) "خروج من الدور" else "انتظر دوري"
+                              bannerBtn.visibility = View.VISIBLE
+                              banner.visibility = View.VISIBLE
+                          }
+                      }
+                      banner.background = bg
                   }
 
                   fun play() {
@@ -1464,6 +1502,11 @@ jobs:
                   lp.setMargins(m, 0, m, m + nav)
                   lp.marginStart = m
                   content.addView(box, lp)
+                  bannerBtn.setOnClickListener { remote.performClick() }
+                  val blp = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP)
+                  val top = activity.window.decorView.rootWindowInsets?.systemWindowInsetTop ?: 0
+                  blp.setMargins(m, top + (60 * dp).toInt(), m, 0)
+                  content.addView(banner, blp)
 
                   val poll = object : Runnable {
                       override fun run() {
@@ -1631,7 +1674,28 @@ jobs:
                   noteLp.topMargin = dp(12)
                   root.addView(note, noteLp)
 
-                  if (ipInput.text.isEmpty()) findPs4(ipInput)
+                  if (ipInput.text.isEmpty()) {
+                      val k = keyInput.text.toString().trim()
+                      Thread {
+                          var saved = ""
+                          if (k.isNotEmpty()) {
+                              try {
+                                  val c = java.net.URL(CloudStationGate.SERVER + "/host/config").openConnection() as java.net.HttpURLConnection
+                                  c.connectTimeout = 30000
+                                  c.readTimeout = 30000
+                                  c.setRequestProperty("x-host-key", k)
+                                  if (c.responseCode == 200) saved = org.json.JSONObject(c.inputStream.bufferedReader().readText()).optString("ps4Ip", "")
+                                  c.disconnect()
+                              } catch (e: Exception) {
+                              }
+                          }
+                          runOnUiThread {
+                              if (ipInput.text.isEmpty()) {
+                                  if (saved.isNotEmpty()) ipInput.setText(saved) else findPs4(ipInput)
+                              }
+                          }
+                      }.start()
+                  }
 
                   setContentView(root)
                   lock(root, prefs)

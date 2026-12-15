@@ -22,6 +22,7 @@ struct PyluxApp: App {
                 if gate.isAuthorized {
                     ContentView()
                         .overlay(alignment: .bottomLeading) { RemoteOverlay() }
+                        .overlay(alignment: .top) { PS4Banner() }
                 } else {
                     CodeGateView()
                 }
@@ -1194,6 +1195,18 @@ final class HostModeModel: ObservableObject {
         }
     }
 
+    /// The PS4 address the owner saved from the admin app (empty when none).
+    func savedPs4Ip(hostKey: String) async -> String {
+        guard let url = URL(string: csServerBase + "/host/config") else { return "" }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 30
+        req.setValue(hostKey, forHTTPHeaderField: "x-host-key")
+        guard let (body, resp) = try? await URLSession.shared.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              let obj = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] else { return "" }
+        return obj["ps4Ip"] as? String ?? ""
+    }
+
     func stop() {
         gameWatcher?.cancel()
         gameWatcher = nil
@@ -1397,6 +1410,10 @@ struct HostModeView: View {
             }
             .task {
                 guard ps4Ip.isEmpty else { return }
+                if !hostKey.isEmpty {
+                    let saved = await model.savedPs4Ip(hostKey: hostKey)
+                    if !saved.isEmpty { ps4Ip = saved; return }
+                }
                 HostStore.current?.setDiscoveryActive(true)
                 while ps4Ip.isEmpty && !Task.isCancelled {
                     if let address = HostStore.current?.discoveredHosts.compactMap({ $0.hostAddr }).first {
@@ -1614,6 +1631,64 @@ struct GameDetailView: View {
                 Spacer()
             }
             .padding(.horizontal, 20)
+        }
+    }
+}
+
+
+// MARK: - Top banner: is the PS4 there?
+
+struct PS4Banner: View {
+    @EnvironmentObject private var gate: CloudStationGate
+
+    private var title: String {
+        switch gate.hostState {
+        case "available": return "● PS4 موجود"
+        case "busy": return "● PS4 موجود - مشغول"
+        default: return "● PS4 غير متصل"
+        }
+    }
+
+    private var color: Color {
+        switch gate.hostState {
+        case "available": return Color(red: 0.12, green: 0.62, blue: 0.35)
+        case "busy": return Color(red: 0.78, green: 0.48, blue: 0.07)
+        default: return Color(red: 0.38, green: 0.41, blue: 0.45)
+        }
+    }
+
+    private var buttonTitle: String {
+        if gate.hostState == "available" { return "دخول" }
+        return gate.queuePosition > 0 ? "خروج من الدور" : "انتظر دوري"
+    }
+
+    var body: some View {
+        if !gate.hostState.isEmpty && !gate.remoteActive {
+            HStack {
+                Text(title).font(.subheadline.weight(.bold)).foregroundColor(.white)
+                Spacer()
+                if gate.hostState != "offline" {
+                    Button {
+                        Task {
+                            if gate.hostState == "available" { await gate.startRemote() }
+                            else if gate.queuePosition > 0 { await gate.leaveQueue() }
+                            else { await gate.joinQueue() }
+                        }
+                    } label: {
+                        Text(buttonTitle)
+                            .font(.footnote.weight(.semibold))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 14).padding(.vertical, 8)
+                            .background(Color.white.opacity(0.22))
+                            .cornerRadius(18)
+                    }
+                }
+            }
+            .padding(.horizontal, 14).padding(.vertical, 8)
+            .background(color.opacity(0.92))
+            .cornerRadius(16)
+            .padding(.horizontal, 12)
+            .padding(.top, 62)
         }
     }
 }
