@@ -49,7 +49,7 @@ struct RegistrationView: View {
             host = h
             broadcast = false
         }
-        psnId = UserDefaults.standard.string(forKey: "cs.accountId") ?? psnId
+        psnId = CsKeychain.migrated("accountId", legacy: "cs.accountId")
     }
 
     var body: some View {
@@ -235,7 +235,7 @@ struct RegistrationView: View {
             switch result {
             case .success:
                 registSuccess = true
-                if consoleVersion != .ps4LT7 { UserDefaults.standard.set(psnId, forKey: "cs.accountId") }
+                if consoleVersion != .ps4LT7 { CsKeychain.set("accountId", psnId) }
                 onRegistered?()
                 resultMessage = "Registration successful!"
                 if let hd = hostData {

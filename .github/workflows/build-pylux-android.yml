@@ -1447,6 +1447,22 @@ jobs:
           HOSTACT = r'''package com.pylux.stream.cloudstation
 
           import android.app.Activity
+          import android.app.AlertDialog
+          import android.content.SharedPreferences
+          import android.security.keystore.KeyGenParameterSpec
+          import android.security.keystore.KeyProperties
+          import android.text.InputType
+          import android.util.Base64
+          import android.widget.Toast
+          import java.security.KeyStore
+          import java.security.MessageDigest
+          import java.security.SecureRandom
+          import javax.crypto.Cipher
+          import javax.crypto.KeyGenerator
+          import javax.crypto.SecretKey
+          import javax.crypto.SecretKeyFactory
+          import javax.crypto.spec.GCMParameterSpec
+          import javax.crypto.spec.PBEKeySpec
           import com.metallic.chiaki.regist.RegistActivity
           import android.content.Intent
           import com.metallic.chiaki.discovery.DiscoveryManager
@@ -1496,7 +1512,7 @@ jobs:
                   keyInput.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
                   keyInput.setTextColor(Color.WHITE)
                   keyInput.setHintTextColor(Color.GRAY)
-                  keyInput.setText(prefs.getString("hostKey", ""))
+                  keyInput.setText(CsVault.get(prefs, "hostKey"))
                   val keyLp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                   keyLp.topMargin = dp(24)
                   root.addView(keyInput, keyLp)
@@ -1549,7 +1565,8 @@ jobs:
                           val key = keyInput.text.toString().trim()
                           val ip = ipInput.text.toString().trim()
                           if (key.isNotEmpty() && ip.isNotEmpty()) {
-                              prefs.edit().putString("hostKey", key).putString("ps4Ip", ip).apply()
+                              CsVault.put(prefs, "hostKey", key)
+                          prefs.edit().putString("ps4Ip", ip).apply()
                               HostMode.start(this, key, ip)
                           }
                       }
@@ -1568,8 +1585,56 @@ jobs:
                   if (ipInput.text.isEmpty()) findPs4(ipInput)
 
                   setContentView(root)
+                  lock(root, prefs)
                   HostMode.listener = { refresh() }
                   refresh()
+              }
+
+              private fun lock(root: View, prefs: SharedPreferences) {
+                  root.visibility = View.INVISIBLE
+                  fun ask() {
+                      if (System.currentTimeMillis() < prefs.getLong("lockUntil", 0L)) {
+                          Toast.makeText(this, "Locked. Try again in a few minutes.", Toast.LENGTH_LONG).show()
+                          finish()
+                          return
+                      }
+                      val first = !CsVault.hasPin(prefs)
+                      val input = EditText(this)
+                      input.inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+                      input.hint = if (first) "New code (4 digits or more)" else "Lock code"
+                      AlertDialog.Builder(this)
+                          .setTitle(if (first) "Set a lock code for Host mode" else "Host mode is locked")
+                          .setView(input)
+                          .setCancelable(false)
+                          .setPositiveButton("OK") { _, _ ->
+                              val pin = input.text.toString()
+                              if (first) {
+                                  if (pin.length >= 4) {
+                                      CsVault.setPin(prefs, pin)
+                                      root.visibility = View.VISIBLE
+                                  } else {
+                                      Toast.makeText(this, "Use at least 4 digits", Toast.LENGTH_SHORT).show()
+                                      ask()
+                                  }
+                              } else if (CsVault.checkPin(prefs, pin)) {
+                                  prefs.edit().putInt("lockTries", 0).apply()
+                                  root.visibility = View.VISIBLE
+                              } else {
+                                  val n = prefs.getInt("lockTries", 0) + 1
+                                  if (n >= 5) {
+                                      prefs.edit().putInt("lockTries", 0).putLong("lockUntil", System.currentTimeMillis() + 300000L).apply()
+                                      finish()
+                                  } else {
+                                      prefs.edit().putInt("lockTries", n).apply()
+                                      Toast.makeText(this, "Wrong code", Toast.LENGTH_SHORT).show()
+                                      ask()
+                                  }
+                              }
+                          }
+                          .setNegativeButton("Cancel") { _, _ -> finish() }
+                          .show()
+                  }
+                  ask()
               }
 
               private var afterRegister: (() -> Unit)? = null
@@ -1613,6 +1678,79 @@ jobs:
                   finder = null
                   HostMode.listener = null
                   super.onDestroy()
+              }
+          }
+
+          /** Keeps the host key and the Account ID encrypted on the phone (Android Keystore) and guards Host mode with a lock code. */
+          object CsVault {
+              private const val ALIAS = "cs_vault"
+
+              private fun key(): SecretKey {
+                  val ks = KeyStore.getInstance("AndroidKeyStore")
+                  ks.load(null)
+                  (ks.getKey(ALIAS, null) as? SecretKey)?.let { return it }
+                  val g = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+                  g.init(
+                      KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                          .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                          .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                          .setKeySize(256)
+                          .build()
+                  )
+                  return g.generateKey()
+              }
+
+              fun put(p: SharedPreferences, name: String, value: String) {
+                  if (value.isEmpty()) {
+                      p.edit().remove(name).apply()
+                      return
+                  }
+                  try {
+                      val c = Cipher.getInstance("AES/GCM/NoPadding")
+                      c.init(Cipher.ENCRYPT_MODE, key())
+                      val out = c.iv + c.doFinal(value.toByteArray())
+                      p.edit().putString(name, "enc:" + Base64.encodeToString(out, Base64.NO_WRAP)).apply()
+                  } catch (e: Exception) {
+                      android.util.Log.e("CloudStation", "vault put failed", e)
+                  }
+              }
+
+              fun get(p: SharedPreferences, name: String): String {
+                  val v = p.getString(name, "") ?: ""
+                  if (v.isEmpty()) return ""
+                  if (!v.startsWith("enc:")) {
+                      put(p, name, v) // older versions saved it as plain text: encrypt it now
+                      return v
+                  }
+                  return try {
+                      val raw = Base64.decode(v.substring(4), Base64.NO_WRAP)
+                      val c = Cipher.getInstance("AES/GCM/NoPadding")
+                      c.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, raw.copyOfRange(0, 12)))
+                      String(c.doFinal(raw.copyOfRange(12, raw.size)))
+                  } catch (e: Exception) {
+                      ""
+                  }
+              }
+
+              private fun hash(pin: String, salt: ByteArray): ByteArray =
+                  SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+                      .generateSecret(PBEKeySpec(pin.toCharArray(), salt, 120000, 256)).encoded
+
+              fun hasPin(p: SharedPreferences) = p.contains("lockHash")
+
+              fun setPin(p: SharedPreferences, pin: String) {
+                  val salt = ByteArray(16)
+                  SecureRandom().nextBytes(salt)
+                  p.edit()
+                      .putString("lockSalt", Base64.encodeToString(salt, Base64.NO_WRAP))
+                      .putString("lockHash", Base64.encodeToString(hash(pin, salt), Base64.NO_WRAP))
+                      .apply()
+              }
+
+              fun checkPin(p: SharedPreferences, pin: String): Boolean {
+                  val salt = Base64.decode(p.getString("lockSalt", "") ?: "", Base64.NO_WRAP)
+                  val want = Base64.decode(p.getString("lockHash", "") ?: "", Base64.NO_WRAP)
+                  return MessageDigest.isEqual(hash(pin, salt), want)
               }
           }
           '''

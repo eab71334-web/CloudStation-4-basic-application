@@ -49,7 +49,7 @@ class RegistActivity: AppCompatActivity(), RevealActivity
 		binding.hostEditText.setText(intent.getStringExtra(EXTRA_HOST) ?: "255.255.255.255")
 		binding.broadcastCheckBox.isChecked = intent.getBooleanExtra(EXTRA_BROADCAST, true)
 		// Remembered from the last registration, so only the PIN has to be typed.
-		binding.psnIdEditText.setText(getSharedPreferences("cloudstation_host", MODE_PRIVATE).getString("accountId", ""))
+		binding.psnIdEditText.setText(com.pylux.stream.cloudstation.CsVault.get(getSharedPreferences("cloudstation_host", MODE_PRIVATE), "accountId"))
 
 		binding.registButton.setOnClickListener { doRegist() }
 
@@ -132,7 +132,7 @@ class RegistActivity: AppCompatActivity(), RevealActivity
 		}
 
 		if(ps4Version != RegistViewModel.ConsoleVersion.PS4_LT_7)
-			getSharedPreferences("cloudstation_host", MODE_PRIVATE).edit().putString("accountId", psnId).apply()
+			com.pylux.stream.cloudstation.CsVault.put(getSharedPreferences("cloudstation_host", MODE_PRIVATE), "accountId", psnId)
 
 		val registInfo = RegistInfo(target, host, broadcast, psnOnlineId, psnAccountId, pin.toInt())
 

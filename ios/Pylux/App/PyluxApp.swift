@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-AGPL-3.0-only-OpenSSL
 // Pylux app entry + CloudStation-4 access-code gate (code screen, heartbeat, ban/delete kick).
 
+import CryptoKit
 import Network
+import Security
 import SwiftUI
 import UIKit
 
@@ -195,7 +197,7 @@ final class CloudStationGate: ObservableObject {
         // Right after the code is entered the PlayStation opens by itself (not on a host phone).
         if !autoStartDone {
             autoStartDone = true
-            if hostState == "available", (UserDefaults.standard.string(forKey: "cs.hostKey") ?? "").isEmpty {
+            if hostState == "available", CsKeychain.migrated("hostKey", legacy: "cs.hostKey").isEmpty {
                 await startRemote()
                 return
             }
@@ -898,6 +900,64 @@ struct RemoteConsole {
     }
 }
 
+// MARK: - Keychain (host key, Account ID, lock code)
+
+enum CsKeychain {
+    private static func query(_ name: String) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: "cloudstation4",
+         kSecAttrAccount as String: name]
+    }
+
+    static func get(_ name: String) -> String? {
+        var q = query(name)
+        q[kSecReturnData as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        var out: AnyObject?
+        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data else { return nil }
+        return String(data: d, encoding: .utf8)
+    }
+
+    static func set(_ name: String, _ value: String) {
+        SecItemDelete(query(name) as CFDictionary)
+        guard !value.isEmpty else { return }
+        var q = query(name)
+        q[kSecValueData as String] = Data(value.utf8)
+        q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        SecItemAdd(q as CFDictionary, nil)
+    }
+
+    /// Older versions kept the value in UserDefaults: move it into the Keychain.
+    static func migrated(_ name: String, legacy: String) -> String {
+        if let v = get(name) { return v }
+        if let old = UserDefaults.standard.string(forKey: legacy), !old.isEmpty {
+            set(name, old)
+            UserDefaults.standard.removeObject(forKey: legacy)
+            return old
+        }
+        return ""
+    }
+
+    private static func digest(_ pin: String, _ salt: String) -> String {
+        var data = Data((salt + pin).utf8)
+        for _ in 0..<50000 { data = Data(SHA256.hash(data: data)) }
+        return data.map { String(format: "%02x", $0) }.joined()
+    }
+
+    static var hasPin: Bool { get("lockHash") != nil }
+
+    static func setPin(_ pin: String) {
+        let salt = UUID().uuidString
+        set("lockSalt", salt)
+        set("lockHash", digest(pin, salt))
+    }
+
+    static func checkPin(_ pin: String) -> Bool {
+        guard let salt = get("lockSalt"), let want = get("lockHash") else { return false }
+        return digest(pin, salt) == want
+    }
+}
+
 // MARK: - Running game card, then the stream
 
 struct RemoteLaunch: Identifiable {
@@ -1159,11 +1219,64 @@ final class HostModeModel: ObservableObject {
 struct HostModeView: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var model = HostModeModel.shared
-    @State private var hostKey = UserDefaults.standard.string(forKey: "cs.hostKey") ?? ""
+    @State private var hostKey = CsKeychain.migrated("hostKey", legacy: "cs.hostKey")
     @State private var ps4Ip = UserDefaults.standard.string(forKey: "cs.ps4Ip") ?? ""
     @State private var showRegister = false
+    @State private var unlocked = false
+    @State private var pinText = ""
+    @State private var pinError = ""
+    @State private var tries = 0
+
+    private func submitPin() {
+        if Date().timeIntervalSince1970 < UserDefaults.standard.double(forKey: "cs.lockUntil") {
+            pinError = "Locked. Try again in a few minutes."
+            return
+        }
+        if !CsKeychain.hasPin {
+            guard pinText.count >= 4 else { pinError = "Use at least 4 digits"; return }
+            CsKeychain.setPin(pinText)
+            unlocked = true
+        } else if CsKeychain.checkPin(pinText) {
+            tries = 0
+            unlocked = true
+        } else {
+            tries += 1
+            pinError = "Wrong code"
+            if tries >= 5 {
+                tries = 0
+                UserDefaults.standard.set(Date().timeIntervalSince1970 + 300, forKey: "cs.lockUntil")
+                dismiss()
+            }
+        }
+        pinText = ""
+    }
+
+    private var lockView: some View {
+        NavigationStack {
+            Form {
+                Section(footer: Text(CsKeychain.hasPin ? "Enter the lock code to open Host mode." : "Set a lock code (4 digits or more). You will need it every time you open Host mode.")) {
+                    SecureField(CsKeychain.hasPin ? "Lock code" : "New lock code", text: $pinText)
+                        .keyboardType(.numberPad)
+                    Button("OK") { submitPin() }
+                }
+                if !pinError.isEmpty {
+                    Text(pinError).foregroundColor(.red)
+                }
+            }
+            .navigationTitle("Host mode")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close") { dismiss() }
+                }
+            }
+        }
+    }
 
     var body: some View {
+        if unlocked { content } else { lockView }
+    }
+
+    private var content: some View {
         NavigationStack {
             Form {
                 Section(header: Text("Host settings")) {
@@ -1190,7 +1303,7 @@ struct HostModeView: View {
                         if model.running {
                             model.stop()
                         } else {
-                            UserDefaults.standard.set(hostKey, forKey: "cs.hostKey")
+                            CsKeychain.set("hostKey", hostKey)
                             UserDefaults.standard.set(ps4Ip, forKey: "cs.ps4Ip")
                             model.start(hostKey: hostKey, ps4Host: ps4Ip)
                         }
@@ -1205,7 +1318,7 @@ struct HostModeView: View {
                         RegistrationView(hostStore: store, presetHost: ps4Ip) {
                             // The PS4 is registered: start hosting by itself.
                             if !model.running && !hostKey.isEmpty && !ps4Ip.isEmpty {
-                                UserDefaults.standard.set(hostKey, forKey: "cs.hostKey")
+                                CsKeychain.set("hostKey", hostKey)
                                 UserDefaults.standard.set(ps4Ip, forKey: "cs.ps4Ip")
                                 model.start(hostKey: hostKey, ps4Host: ps4Ip)
                             }
