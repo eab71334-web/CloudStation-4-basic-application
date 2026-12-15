@@ -1019,6 +1019,10 @@ jobs:
               @Volatile
               var streamed: Boolean = false
 
+              /** Set by a cloudstation4://play link: start the PlayStation as soon as the host is available. */
+              @Volatile
+              var pendingPlay: Boolean = false
+
               /** status() is called on the main thread. */
               fun startRemote(ctx: Context, status: (String) -> Unit) {
                   if (active) return
@@ -1201,12 +1205,16 @@ jobs:
                   h.start()
                   gameName = ""
                   titleId = ""
+                  ps4State = "offline"
+                  lastSeenMs = System.currentTimeMillis()
                   uploadConsole(ctx.applicationContext, hostKey)
                   watchGame(ctx.applicationContext, hostKey, ps4Ip)
               }
 
               @Volatile private var gameName = ""
               @Volatile private var titleId = ""
+              @Volatile private var ps4State = "offline"
+              @Volatile private var lastSeenMs = 0L
               private var watcher: DiscoveryService? = null
 
               /** Asks the PS4 which game is open and shares it again whenever it changes. */
@@ -1216,11 +1224,14 @@ jobs:
                           val onHosts: (List<DiscoveryHost>) -> Unit = { hosts ->
                               val found = hosts.firstOrNull()
                               if (found != null) {
+                                  lastSeenMs = System.currentTimeMillis()
+                                  val st = if (found.state == DiscoveryHost.State.STANDBY) "standby" else "ready"
                                   val name = found.runningAppName ?: ""
                                   val id = found.runningAppTitleid ?: ""
-                                  if (name != gameName || id != titleId) {
+                                  if (name != gameName || id != titleId || st != ps4State) {
                                       gameName = name
                                       titleId = id
+                                      ps4State = st
                                       uploadConsole(app, hostKey)
                                   }
                               }
@@ -1229,6 +1240,21 @@ jobs:
                               1UL, DiscoveryManager.DROP_PINGS, 3000UL, InetSocketAddress(ps4Ip, DiscoveryManager.PORT)
                           ), onHosts)
                           if (running) watcher = service else service.dispose()
+                          // The PS4 stopped answering: tell the server, and keep telling it we are alive.
+                          var beats = 0
+                          while (running) {
+                              Thread.sleep(10000)
+                              beats++
+                              val gone = System.currentTimeMillis() - lastSeenMs > 15000
+                              if (gone && ps4State != "offline") {
+                                  ps4State = "offline"
+                                  gameName = ""
+                                  titleId = ""
+                                  uploadConsole(app, hostKey)
+                              } else if (beats % 3 == 0) {
+                                  uploadConsole(app, hostKey)
+                              }
+                          }
                       } catch (e: Exception) {
                           Log.e("CloudStation", "game watcher failed", e)
                       }
@@ -1264,6 +1290,7 @@ jobs:
                           body.put("rpKeyType", reg.rpKeyType)
                       body.put("gameName", gameName)
                       body.put("titleId", titleId)
+                      body.put("ps4State", ps4State)
                           val conn = URL(CloudStationGate.SERVER + "/host/console").openConnection() as HttpURLConnection
                           conn.requestMethod = "POST"
                           conn.connectTimeout = 60000
@@ -1315,6 +1342,11 @@ jobs:
 
                   val remote = Button(activity)
                   val host = Button(activity)
+                  val gamesBtn = Button(activity)
+                  gamesBtn.text = "Games"
+                  gamesBtn.setCompoundDrawablesWithIntrinsicBounds(GamepadsDrawable(), null, null, null)
+                  gamesBtn.compoundDrawablePadding = (8 * dp).toInt()
+                  gamesBtn.setOnClickListener { activity.startActivity(Intent(activity, GamesActivity::class.java)) }
                   remote.text = "Remote"
                   host.text = "Host"
                   var state = ""
@@ -1358,8 +1390,9 @@ jobs:
                       paint()
                       if (activity.isFinishing || CloudStationRemote.active) return
                       // Right after the code is entered the PlayStation opens by itself (not on a host phone).
-                      if (!autoStartDone) {
+                      if (!autoStartDone || CloudStationRemote.pendingPlay) {
                           autoStartDone = true
+                          CloudStationRemote.pendingPlay = false
                           val hostPrefs = activity.getSharedPreferences("cloudstation_host", Context.MODE_PRIVATE)
                           if (state == "available" && hostPrefs.getString("hostKey", "").isNullOrEmpty()) {
                               play()
@@ -1403,12 +1436,13 @@ jobs:
                       }
                   }
                   row.addView(remote)
+                  row.addView(gamesBtn)
                   host.setOnClickListener {
                       activity.startActivity(Intent(activity, HostModeActivity::class.java))
                   }
                   row.addView(host)
 
-                  for ((index, b) in listOf(remote, host).withIndex()) {
+                  for ((index, b) in listOf(remote, gamesBtn, host).withIndex()) {
                       val pill = android.graphics.drawable.GradientDrawable()
                       pill.cornerRadius = 24 * dp
                       pill.setColor(if (index == 0) 0xFF009FE3.toInt() else 0xFF1C2638.toInt())
@@ -1537,6 +1571,21 @@ jobs:
                   consoleView.textSize = 13f
                   root.addView(consoleView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
+                  val psnButton = Button(this)
+                  psnButton.text = "Link PSN account (games list)"
+                  psnButton.setOnClickListener {
+                      val key = keyInput.text.toString().trim()
+                      if (key.isEmpty()) {
+                          Toast.makeText(this, "Enter the host key first", Toast.LENGTH_SHORT).show()
+                      } else {
+                          psnKey = key
+                          val saved = com.metallic.chiaki.common.Preferences(this).getNpssoToken()
+                          if (saved.isNotEmpty()) sendPsn(key, saved)
+                          else startActivityForResult(Intent(this, com.metallic.chiaki.cloudplay.PsnLoginActivity::class.java), 78)
+                      }
+                  }
+                  root.addView(psnButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
                   val registerButton = Button(this)
                   registerButton.text = "Register PS4 (PIN only)"
                   registerButton.setOnClickListener {
@@ -1638,9 +1687,46 @@ jobs:
               }
 
               private var afterRegister: (() -> Unit)? = null
+              private var psnKey = ""
+
+              /** Gives the PSN login to the server (stored encrypted with the host key) so it can read the game list. */
+              private fun sendPsn(key: String, npsso: String) {
+                  Toast.makeText(this, "Linking PSN...", Toast.LENGTH_SHORT).show()
+                  Thread {
+                      var msg: String
+                      try {
+                          val conn = java.net.URL(CloudStationGate.SERVER + "/host/psn").openConnection() as java.net.HttpURLConnection
+                          conn.requestMethod = "POST"
+                          conn.connectTimeout = 60000
+                          conn.readTimeout = 60000
+                          conn.setRequestProperty("Content-Type", "application/json")
+                          conn.setRequestProperty("x-host-key", key)
+                          conn.doOutput = true
+                          val w = java.io.OutputStreamWriter(conn.outputStream, Charsets.UTF_8)
+                          w.write(org.json.JSONObject().put("npsso", npsso).toString())
+                          w.close()
+                          val code = conn.responseCode
+                          val text = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.readText() ?: "{}"
+                          conn.disconnect()
+                          val j = org.json.JSONObject(text)
+                          msg = if (code == 200 && j.optBoolean("ok")) "Done: " + j.optInt("count") + " games found" else "Failed: " + j.optString("error", "code " + code)
+                          if (code == 200 && !j.optBoolean("ok") && j.optString("error").contains("expired")) {
+                              com.metallic.chiaki.common.Preferences(this).clearNpssoToken()
+                              runOnUiThread { startActivityForResult(Intent(this, com.metallic.chiaki.cloudplay.PsnLoginActivity::class.java), 78) }
+                          }
+                      } catch (e: Exception) {
+                          msg = "Could not reach the server"
+                      }
+                      runOnUiThread { Toast.makeText(this, msg, Toast.LENGTH_LONG).show() }
+                  }.start()
+              }
 
               override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
                   super.onActivityResult(requestCode, resultCode, data)
+                  if (requestCode == 78 && resultCode == RESULT_OK) {
+                      val token = data?.getStringExtra(com.metallic.chiaki.cloudplay.PsnLoginActivity.EXTRA_NPSSO_TOKEN) ?: ""
+                      if (token.isNotEmpty() && psnKey.isNotEmpty()) sendPsn(psnKey, token)
+                  }
                   if (requestCode == 77 && resultCode == RESULT_OK) {
                       // The PS4 is registered: start hosting by itself (when it is not already running).
                       if (!HostMode.running) afterRegister?.invoke()
@@ -1755,6 +1841,360 @@ jobs:
           }
           '''
 
+          GAMES = r'''package com.pylux.stream.cloudstation
+
+          import android.app.Activity
+          import android.app.Dialog
+          import android.content.Context
+          import android.content.Intent
+          import android.graphics.Canvas
+          import android.graphics.Color
+          import android.graphics.ColorFilter
+          import android.graphics.Paint
+          import android.graphics.PixelFormat
+          import android.graphics.Typeface
+          import android.graphics.drawable.Drawable
+          import android.graphics.drawable.GradientDrawable
+          import android.os.Bundle
+          import android.os.Handler
+          import android.os.Looper
+          import android.view.Gravity
+          import android.view.View
+          import android.view.ViewGroup
+          import android.view.ViewOutlineProvider
+          import android.widget.Button
+          import android.widget.FrameLayout
+          import android.widget.ImageView
+          import android.widget.LinearLayout
+          import android.widget.TextView
+          import android.widget.Toast
+          import androidx.recyclerview.widget.GridLayoutManager
+          import androidx.recyclerview.widget.RecyclerView
+          import coil.load
+          import com.pylux.stream.R
+          import org.json.JSONObject
+
+          /** Two game controllers side by side: the icon of the Games screen. */
+          class GamepadsDrawable(private val tint: Int = Color.WHITE) : Drawable() {
+              private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+              private fun pad(c: Canvas, cx: Float, cy: Float, s: Float, color: Int) {
+                  paint.color = color
+                  paint.style = Paint.Style.FILL
+                  // body and the two grips
+                  c.drawRoundRect(cx - s * 0.5f, cy - s * 0.22f, cx + s * 0.5f, cy + s * 0.2f, s * 0.2f, s * 0.2f, paint)
+                  c.drawCircle(cx - s * 0.36f, cy + s * 0.2f, s * 0.2f, paint)
+                  c.drawCircle(cx + s * 0.36f, cy + s * 0.2f, s * 0.2f, paint)
+                  // d-pad and buttons are cut out of the body
+                  paint.color = 0xFF0B1220.toInt()
+                  c.drawRect(cx - s * 0.34f, cy - s * 0.04f, cx - s * 0.12f, cy + s * 0.02f, paint)
+                  c.drawRect(cx - s * 0.25f, cy - s * 0.13f, cx - s * 0.21f, cy + s * 0.11f, paint)
+                  c.drawCircle(cx + s * 0.2f, cy - s * 0.04f, s * 0.045f, paint)
+                  c.drawCircle(cx + s * 0.32f, cy + s * 0.04f, s * 0.045f, paint)
+              }
+
+              override fun draw(canvas: Canvas) {
+                  val w = bounds.width().toFloat()
+                  val h = bounds.height().toFloat()
+                  val s = Math.min(w * 0.62f, h * 1.3f)
+                  canvas.save()
+                  canvas.translate(bounds.left.toFloat(), bounds.top.toFloat())
+                  pad(canvas, w * 0.36f, h * 0.38f, s, (tint and 0x00FFFFFF) or 0x99000000.toInt())
+                  pad(canvas, w * 0.64f, h * 0.58f, s, tint)
+                  canvas.restore()
+              }
+
+              override fun setAlpha(alpha: Int) {}
+              override fun setColorFilter(colorFilter: ColorFilter?) {}
+              @Suppress("DEPRECATION")
+              override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+              override fun getIntrinsicWidth(): Int = 96
+              override fun getIntrinsicHeight(): Int = 64
+          }
+
+          /** Opened from a cloudstation4://play link (used by the admin app): starts the PlayStation by itself. */
+          class PlayLinkActivity : Activity() {
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  CloudStationRemote.pendingPlay = true
+                  try {
+                      val i = Intent(this, Class.forName("com.metallic.chiaki.main.MainActivity"))
+                      i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                      startActivity(i)
+                  } catch (e: Exception) {
+                      android.util.Log.e("CloudStation", "play link failed", e)
+                  }
+                  finish()
+              }
+          }
+
+          /** The owner's PS4 games with cover, name and title id. */
+          class GamesActivity : Activity() {
+              private val main = Handler(Looper.getMainLooper())
+              private val games = ArrayList<JSONObject>()
+              private var running: JSONObject? = null
+              private var ps4 = "unknown"
+              private lateinit var info: TextView
+              private lateinit var empty: TextView
+              private lateinit var adapter: Adapter
+
+              private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+              private fun cusa(id: String): String = id.substringBefore("_")
+
+              private fun coverOf(g: JSONObject): String {
+                  val img = g.optString("image", "")
+                  if (img.startsWith("http")) return img
+                  val id = g.optString("titleId", "")
+                  return "https://store.playstation.com/store/api/chihiro/00_09_000/titlecontainer/US/en/999/" + (if (id.contains("_")) id else id + "_00") + "/image"
+              }
+
+              private fun round(v: View, r: Int) {
+                  v.outlineProvider = object : ViewOutlineProvider() {
+                      override fun getOutline(view: View, outline: android.graphics.Outline) {
+                          outline.setRoundRect(0, 0, view.width, view.height, dp(r).toFloat())
+                      }
+                  }
+                  v.clipToOutline = true
+              }
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  val root = LinearLayout(this)
+                  root.orientation = LinearLayout.VERTICAL
+                  root.setBackgroundColor(Color.rgb(2, 9, 23))
+                  root.setPadding(dp(14), dp(44), dp(14), 0)
+
+                  val head = LinearLayout(this)
+                  head.orientation = LinearLayout.HORIZONTAL
+                  head.gravity = Gravity.CENTER_VERTICAL
+                  val icon = ImageView(this)
+                  icon.setImageDrawable(GamepadsDrawable(Color.rgb(0, 160, 228)))
+                  head.addView(icon, LinearLayout.LayoutParams(dp(56), dp(38)))
+                  val titles = LinearLayout(this)
+                  titles.orientation = LinearLayout.VERTICAL
+                  val title = TextView(this)
+                  title.text = "Games"
+                  title.textSize = 26f
+                  title.typeface = Typeface.DEFAULT_BOLD
+                  title.setTextColor(Color.WHITE)
+                  titles.addView(title)
+                  info = TextView(this)
+                  info.textSize = 13f
+                  info.setTextColor(Color.GRAY)
+                  titles.addView(info)
+                  val tlp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                  tlp.marginStart = dp(10)
+                  head.addView(titles, tlp)
+                  val close = Button(this)
+                  close.text = "Close"
+                  close.isAllCaps = false
+                  close.setTextColor(Color.WHITE)
+                  val cb = GradientDrawable()
+                  cb.cornerRadius = dp(20).toFloat()
+                  cb.setColor(0xFF1C2638.toInt())
+                  close.background = cb
+                  close.setOnClickListener { finish() }
+                  head.addView(close, LinearLayout.LayoutParams(dp(84), dp(40)))
+                  root.addView(head, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+                  val frame = FrameLayout(this)
+                  val list = RecyclerView(this)
+                  list.layoutManager = GridLayoutManager(this, 2)
+                  adapter = Adapter()
+                  list.adapter = adapter
+                  list.clipToPadding = false
+                  list.setPadding(0, dp(14), 0, dp(24))
+                  frame.addView(list, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+                  empty = TextView(this)
+                  empty.setTextColor(Color.LTGRAY)
+                  empty.textSize = 16f
+                  empty.gravity = Gravity.CENTER
+                  empty.text = "Loading..."
+                  frame.addView(empty, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+                  root.addView(frame, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+                  setContentView(root)
+                  load()
+              }
+
+              private fun load() {
+                  val app = applicationContext
+                  Thread {
+                      val r = CloudStationGate.request(app, "/api/games", "GET", null, true)
+                      main.post {
+                          if (isDestroyed) return@post
+                          if (r == null || r.first != 200) {
+                              empty.text = "No connection"
+                              return@post
+                          }
+                          val j = r.second
+                          games.clear()
+                          val arr = j.optJSONArray("games")
+                          if (arr != null) for (i in 0 until arr.length()) games.add(arr.getJSONObject(i))
+                          running = j.optJSONObject("running")
+                          ps4 = j.optString("ps4", "unknown")
+                          val state = when (ps4) {
+                              "ready" -> "PS4 is on"
+                              "standby" -> "PS4 is in rest mode"
+                              "offline" -> "PS4 not reachable"
+                              else -> "PS4 status unknown"
+                          }
+                          val now = running?.optString("name", "") ?: ""
+                          info.text = if (now.isNotEmpty()) state + "  •  Playing: " + now else state
+                          empty.visibility = if (games.isEmpty()) View.VISIBLE else View.GONE
+                          empty.text = if (ps4 == "offline") "The PS4 host is offline right now" else "No games yet.\nThe owner has to link a PSN account on the host phone."
+                          adapter.notifyDataSetChanged()
+                      }
+                  }.start()
+              }
+
+              private inner class Holder(val card: LinearLayout, val cover: ImageView, val name: TextView, val id: TextView) : RecyclerView.ViewHolder(card)
+
+              private inner class Adapter : RecyclerView.Adapter<Holder>() {
+                  override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
+                      val card = LinearLayout(this@GamesActivity)
+                      card.orientation = LinearLayout.VERTICAL
+                      val bg = GradientDrawable()
+                      bg.cornerRadius = dp(16).toFloat()
+                      bg.setColor(0xFF0F1B30.toInt())
+                      card.background = bg
+                      round(card, 16)
+                      val lp = RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                      lp.setMargins(dp(6), dp(6), dp(6), dp(6))
+                      card.layoutParams = lp
+                      val cover = ImageView(this@GamesActivity)
+                      cover.scaleType = ImageView.ScaleType.CENTER_CROP
+                      cover.setBackgroundColor(0xFF16243D.toInt())
+                      val w = (resources.displayMetrics.widthPixels - dp(14 * 2 + 12 * 2)) / 2
+                      card.addView(cover, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, w))
+                      val name = TextView(this@GamesActivity)
+                      name.setTextColor(Color.WHITE)
+                      name.textSize = 14f
+                      name.typeface = Typeface.DEFAULT_BOLD
+                      name.maxLines = 2
+                      name.ellipsize = android.text.TextUtils.TruncateAt.END
+                      name.minLines = 2
+                      name.setPadding(dp(10), dp(8), dp(10), 0)
+                      card.addView(name)
+                      val id = TextView(this@GamesActivity)
+                      id.setTextColor(Color.rgb(0, 160, 228))
+                      id.textSize = 12f
+                      id.setPadding(dp(10), dp(2), dp(10), dp(10))
+                      card.addView(id)
+                      return Holder(card, cover, name, id)
+                  }
+
+                  override fun getItemCount(): Int = games.size
+
+                  override fun onBindViewHolder(h: Holder, position: Int) {
+                      val g = games[position]
+                      h.name.text = g.optString("name", "")
+                      h.id.text = cusa(g.optString("titleId", ""))
+                      h.cover.load(coverOf(g)) {
+                          placeholder(R.drawable.pylux_logo)
+                          error(R.drawable.pylux_logo)
+                      }
+                      h.card.setOnClickListener { details(g) }
+                  }
+              }
+
+              private fun details(g: JSONObject) {
+                  val d = Dialog(this, android.R.style.Theme_Material_NoActionBar)
+                  d.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.rgb(2, 9, 23)))
+                  val page = LinearLayout(this)
+                  page.orientation = LinearLayout.VERTICAL
+                  page.gravity = Gravity.CENTER_HORIZONTAL
+                  page.setPadding(dp(24), dp(48), dp(24), dp(24))
+
+                  val cover = ImageView(this)
+                  cover.scaleType = ImageView.ScaleType.CENTER_CROP
+                  cover.setBackgroundColor(0xFF16243D.toInt())
+                  round(cover, 24)
+                  page.addView(cover, LinearLayout.LayoutParams(dp(260), dp(260)))
+                  cover.load(coverOf(g)) {
+                      placeholder(R.drawable.pylux_logo)
+                      error(R.drawable.pylux_logo)
+                  }
+
+                  val name = TextView(this)
+                  name.text = g.optString("name", "")
+                  name.textSize = 24f
+                  name.typeface = Typeface.DEFAULT_BOLD
+                  name.setTextColor(Color.WHITE)
+                  name.gravity = Gravity.CENTER
+                  val nlp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                  nlp.topMargin = dp(22)
+                  page.addView(name, nlp)
+
+                  val id = TextView(this)
+                  id.text = cusa(g.optString("titleId", ""))
+                  id.textSize = 15f
+                  id.setTextColor(Color.rgb(0, 160, 228))
+                  id.gravity = Gravity.CENTER
+                  page.addView(id, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+                  val last = g.optString("lastPlayed", "")
+                  if (last.length >= 10) {
+                      val l = TextView(this)
+                      l.text = "Last played " + last.substring(0, 10)
+                      l.setTextColor(Color.GRAY)
+                      l.textSize = 13f
+                      l.gravity = Gravity.CENTER
+                      page.addView(l, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+                  }
+
+                  val runId = running?.optString("titleId", "") ?: ""
+                  val runName = running?.optString("name", "") ?: ""
+                  val same = runId.isNotEmpty() && cusa(runId) == cusa(g.optString("titleId", ""))
+                  val note = TextView(this)
+                  note.setTextColor(Color.LTGRAY)
+                  note.textSize = 13f
+                  note.gravity = Gravity.CENTER
+                  note.text = when {
+                      same -> "This game is open on the PS4 now. You will join it."
+                      runName.isNotEmpty() -> "Another game is open now: " + runName + ". You will join it; pick this one from the PS4 home."
+                      else -> "The PS4 home opens, then pick this game."
+                  }
+                  val nt = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                  nt.topMargin = dp(18)
+                  page.addView(note, nt)
+
+                  val play = Button(this)
+                  play.text = "Play"
+                  play.textSize = 18f
+                  play.isAllCaps = false
+                  play.setTextColor(Color.WHITE)
+                  val pb = GradientDrawable()
+                  pb.cornerRadius = dp(28).toFloat()
+                  pb.setColor(0xFF009FE3.toInt())
+                  play.background = pb
+                  play.setOnClickListener {
+                      if (CloudStationRemote.active) {
+                          Toast.makeText(this, "Already connected", Toast.LENGTH_SHORT).show()
+                      } else {
+                          d.dismiss()
+                          finish()
+                          CloudStationRemote.startRemote(this) { msg -> Toast.makeText(applicationContext, msg, Toast.LENGTH_LONG).show() }
+                      }
+                  }
+                  val plp = LinearLayout.LayoutParams(dp(220), dp(56))
+                  plp.topMargin = dp(22)
+                  page.addView(play, plp)
+
+                  val back = Button(this)
+                  back.text = "Back"
+                  back.isAllCaps = false
+                  back.setTextColor(Color.LTGRAY)
+                  back.setBackgroundColor(Color.TRANSPARENT)
+                  back.setOnClickListener { d.dismiss() }
+                  page.addView(back, LinearLayout.LayoutParams(dp(220), dp(48)))
+
+                  d.setContentView(page)
+                  d.show()
+              }
+          }
+          '''
+
           NOWACT = r'''package com.pylux.stream.cloudstation
 
           import android.app.Activity
@@ -1841,7 +2281,7 @@ jobs:
           }
           '''
 
-          for name, text in (("NowPlayingActivity.kt", NOWACT), ("Relay.kt", RELAY), ("CloudStationRemote.kt", REMOTE), ("HostModeActivity.kt", HOSTACT)):
+          for name, text in (("GamesActivity.kt", GAMES), ("NowPlayingActivity.kt", NOWACT), ("Relay.kt", RELAY), ("CloudStationRemote.kt", REMOTE), ("HostModeActivity.kt", HOSTACT)):
               open(os.path.join(src_dir, name), "w", encoding="utf-8").write(text)
               print("wrote", name)
 
@@ -1874,6 +2314,21 @@ jobs:
                   '            android:name="com.pylux.stream.cloudstation.NowPlayingActivity"\n'
                   '            android:exported="false"\n'
                   '            android:theme="@android:style/Theme.Material.NoActionBar" />\n'
+                  '        <activity\n'
+                  '            android:name="com.pylux.stream.cloudstation.GamesActivity"\n'
+                  '            android:exported="false"\n'
+                  '            android:theme="@android:style/Theme.Material.NoActionBar" />\n'
+                  '        <activity\n'
+                  '            android:name="com.pylux.stream.cloudstation.PlayLinkActivity"\n'
+                  '            android:exported="true"\n'
+                  '            android:theme="@android:style/Theme.Translucent.NoTitleBar">\n'
+                  '            <intent-filter>\n'
+                  '                <action android:name="android.intent.action.VIEW" />\n'
+                  '                <category android:name="android.intent.category.DEFAULT" />\n'
+                  '                <category android:name="android.intent.category.BROWSABLE" />\n'
+                  '                <data android:scheme="cloudstation4" android:host="play" />\n'
+                  '            </intent-filter>\n'
+                  '        </activity>\n'
               )
               idx = man.rfind("</application>")
               if idx < 0:
