@@ -1207,6 +1207,31 @@ final class HostModeModel: ObservableObject {
         return obj["ps4Ip"] as? String ?? ""
     }
 
+    /// A PIN and Account ID sent from the admin app (nil when nothing is waiting).
+    func registerJob(hostKey: String) async -> (pin: String, account: String)? {
+        guard let url = URL(string: csServerBase + "/host/register-job") else { return nil }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 30
+        req.setValue(hostKey, forHTTPHeaderField: "x-host-key")
+        guard let (body, resp) = try? await URLSession.shared.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              let obj = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
+              let pin = obj["pin"] as? String, !pin.isEmpty else { return nil }
+        return (pin, obj["accountId"] as? String ?? "")
+    }
+
+    func reportRegistration(hostKey: String, ok: Bool, message: String) async {
+        guard let url = URL(string: csServerBase + "/host/register-result"),
+              let data = try? JSONSerialization.data(withJSONObject: ["ok": ok, "message": message]) else { return }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 30
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(hostKey, forHTTPHeaderField: "x-host-key")
+        req.httpBody = data
+        _ = try? await URLSession.shared.data(for: req)
+    }
+
     func stop() {
         gameWatcher?.cancel()
         gameWatcher = nil
@@ -1278,6 +1303,9 @@ struct HostModeView: View {
     @State private var ps4Ip = UserDefaults.standard.string(forKey: "cs.ps4Ip") ?? ""
     @State private var showRegister = false
     @State private var showPsnLogin = false
+    @State private var jobPin = ""
+    @State private var jobAccount = ""
+    @State private var showJobRegister = false
     @State private var psnMessage = ""
     @State private var unlocked = false
     @State private var pinText = ""
@@ -1385,6 +1413,41 @@ struct HostModeView: View {
                 }
             }
             .navigationTitle("Host mode")
+            .task {
+                // The admin app can send a PIN: pick it up and register the PS4 here.
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 5_000_000_000)
+                    guard unlocked, !showJobRegister, !hostKey.isEmpty else { continue }
+                    if let job = await model.registerJob(hostKey: hostKey) {
+                        if ps4Ip.isEmpty {
+                            await model.reportRegistration(hostKey: hostKey, ok: false, message: "The host phone does not know the PS4 address yet")
+                        } else {
+                            jobPin = job.pin
+                            jobAccount = job.account
+                            showJobRegister = true
+                        }
+                    }
+                }
+            }
+            .sheet(isPresented: $showJobRegister) {
+                if let store = HostStore.current {
+                    NavigationStack {
+                        RegistrationView(hostStore: store, presetHost: ps4Ip,
+                                         onRegistered: {
+                            if !model.running && !hostKey.isEmpty && !ps4Ip.isEmpty {
+                                CsKeychain.set("hostKey", hostKey)
+                                UserDefaults.standard.set(ps4Ip, forKey: "cs.ps4Ip")
+                                model.start(hostKey: hostKey, ps4Host: ps4Ip)
+                            }
+                        },
+                                         autoPin: jobPin, autoAccount: jobAccount,
+                                         onFinished: { ok, msg in
+                            let key = hostKey
+                            Task { await model.reportRegistration(hostKey: key, ok: ok, message: msg) }
+                        })
+                    }
+                }
+            }
             .sheet(isPresented: $showPsnLogin) {
                 if let url = PyluxLoginService.shared.buildOAuthURL() {
                     LoginWebViewContainer(url: url) { npsso in

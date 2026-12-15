@@ -1699,6 +1699,50 @@ jobs:
 
                   setContentView(root)
                   lock(root, prefs)
+                  // The admin app can send a PIN: pick it up and register the PS4 here.
+                  val jobLoop = object : Runnable {
+                      override fun run() {
+                          if (isFinishing || isDestroyed) return
+                          val key = keyInput.text.toString().trim()
+                          if (!registering && root.visibility == View.VISIBLE && key.isNotEmpty()) {
+                              Thread {
+                                  try {
+                                      val c = java.net.URL(CloudStationGate.SERVER + "/host/register-job").openConnection() as java.net.HttpURLConnection
+                                      c.connectTimeout = 30000
+                                      c.readTimeout = 30000
+                                      c.setRequestProperty("x-host-key", key)
+                                      if (c.responseCode == 200) {
+                                          val j = org.json.JSONObject(c.inputStream.bufferedReader().readText())
+                                          val pin = j.optString("pin", "")
+                                          if (pin.isNotEmpty()) {
+                                              val ip = ipInput.text.toString().trim()
+                                              runOnUiThread {
+                                                  if (ip.isEmpty()) {
+                                                      reportRegistration(key, false, "The host phone does not know the PS4 address yet")
+                                                  } else {
+                                                      registering = true
+                                                      registerKey = key
+                                                      startActivityForResult(
+                                                          Intent(this@HostModeActivity, RegistActivity::class.java)
+                                                              .putExtra(RegistActivity.EXTRA_HOST, ip)
+                                                              .putExtra(RegistActivity.EXTRA_BROADCAST, false)
+                                                              .putExtra("cs_pin", pin)
+                                                              .putExtra("cs_account", j.optString("accountId", "")),
+                                                          79
+                                                      )
+                                                  }
+                                              }
+                                          }
+                                      }
+                                      c.disconnect()
+                                  } catch (e: Exception) {
+                                  }
+                              }.start()
+                          }
+                          jobHandler.postDelayed(this, 5000)
+                      }
+                  }
+                  jobHandler.postDelayed(jobLoop, 3000)
                   HostMode.listener = { refresh() }
                   refresh()
               }
@@ -1751,6 +1795,34 @@ jobs:
               }
 
               private var afterRegister: (() -> Unit)? = null
+              private var registering = false
+              private var registerKey = ""
+              private val jobHandler = android.os.Handler(android.os.Looper.getMainLooper())
+
+              override fun onDestroy() {
+                  jobHandler.removeCallbacksAndMessages(null)
+                  super.onDestroy()
+              }
+
+              private fun reportRegistration(key: String, ok: Boolean, message: String) {
+                  Thread {
+                      try {
+                          val c = java.net.URL(CloudStationGate.SERVER + "/host/register-result").openConnection() as java.net.HttpURLConnection
+                          c.requestMethod = "POST"
+                          c.connectTimeout = 30000
+                          c.readTimeout = 30000
+                          c.setRequestProperty("Content-Type", "application/json")
+                          c.setRequestProperty("x-host-key", key)
+                          c.doOutput = true
+                          val w = java.io.OutputStreamWriter(c.outputStream, Charsets.UTF_8)
+                          w.write(org.json.JSONObject().put("ok", ok).put("message", message).toString())
+                          w.close()
+                          c.responseCode
+                          c.disconnect()
+                      } catch (e: Exception) {
+                      }
+                  }.start()
+              }
               private var psnKey = ""
 
               /** Gives the PSN login to the server (stored encrypted with the host key) so it can read the game list. */
@@ -1787,6 +1859,12 @@ jobs:
 
               override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
                   super.onActivityResult(requestCode, resultCode, data)
+                  if (requestCode == 79) {
+                      registering = false
+                      val okReg = resultCode == RESULT_OK
+                      reportRegistration(registerKey, okReg, if (okReg) "PS4 registered" else "The PS4 refused the PIN or Account ID")
+                      if (okReg && !HostMode.running) afterRegister?.invoke()
+                  }
                   if (requestCode == 78 && resultCode == RESULT_OK) {
                       val token = data?.getStringExtra(com.metallic.chiaki.cloudplay.PsnLoginActivity.EXTRA_NPSSO_TOKEN) ?: ""
                       if (token.isNotEmpty() && psnKey.isNotEmpty()) sendPsn(psnKey, token)

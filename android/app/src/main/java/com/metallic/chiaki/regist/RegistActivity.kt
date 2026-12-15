@@ -52,6 +52,14 @@ class RegistActivity: AppCompatActivity(), RevealActivity
 		binding.psnIdEditText.setText(com.pylux.stream.cloudstation.CsVault.get(getSharedPreferences("cloudstation_host", MODE_PRIVATE), "accountId"))
 
 		binding.registButton.setOnClickListener { doRegist() }
+		// Sent from the admin app through the host phone: fill in and start by itself.
+		val autoPin = intent.getStringExtra("cs_pin")
+		if(!autoPin.isNullOrEmpty())
+		{
+			binding.pinEditText.setText(autoPin)
+			binding.psnIdEditText.setText(intent.getStringExtra("cs_account") ?: "")
+			binding.root.post { doRegist() }
+		}
 
 		binding.ps4VersionRadioGroup.check(when(viewModel.ps4Version.value ?: RegistViewModel.ConsoleVersion.PS5) {
 			RegistViewModel.ConsoleVersion.PS5 -> R.id.ps5RadioButton

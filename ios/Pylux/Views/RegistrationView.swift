@@ -31,6 +31,10 @@ struct RegistrationView: View {
     @ObservedObject var hostStore: HostStore
     var presetHost: String? = nil
     var onRegistered: (() -> Void)? = nil
+    /// Sent from the admin app: fill in and start by itself, then report how it went.
+    var autoPin: String? = nil
+    var autoAccount: String? = nil
+    var onFinished: ((Bool, String) -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
 
     @State private var host = "255.255.255.255"
@@ -182,7 +186,14 @@ struct RegistrationView: View {
             }
             .padding()
         }
-        .onAppear { applyPreset() }
+        .onAppear {
+            applyPreset()
+            if let p = autoPin, !p.isEmpty, !isExecuting {
+                pin = p
+                psnId = autoAccount ?? psnId
+                DispatchQueue.main.async { startRegistration() }
+            }
+        }
         .navigationTitle("Register Console")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -253,10 +264,13 @@ struct RegistrationView: View {
                     )
                     hostStore.addRegisteredHost(registered)
                 }
+                onFinished?(true, "PS4 registered")
             case .failed:
                 resultMessage = "Registration failed."
+                onFinished?(false, "The PS4 refused the PIN or Account ID")
             case .canceled:
                 resultMessage = "Registration canceled."
+                onFinished?(false, "Registration canceled")
             @unknown default:
                 break
             }
