@@ -1451,7 +1451,6 @@ jobs:
           import android.content.SharedPreferences
           import android.security.keystore.KeyGenParameterSpec
           import android.security.keystore.KeyProperties
-          import android.text.InputType
           import android.util.Base64
           import android.widget.Toast
           import java.security.KeyStore
@@ -1475,6 +1474,7 @@ jobs:
           import android.os.Bundle
           import android.text.InputType
           import android.view.Gravity
+          import android.view.View
           import android.view.ViewGroup
           import android.view.WindowManager
           import android.widget.Button

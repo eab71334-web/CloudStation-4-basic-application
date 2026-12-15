@@ -944,7 +944,7 @@ enum CsKeychain {
         return data.map { String(format: "%02x", $0) }.joined()
     }
 
-    static var hasPin: Bool { get("lockHash") != nil }
+    static var hasPin: Bool { return Self.get("lockHash") != nil }
 
     static func setPin(_ pin: String) {
         let salt = UUID().uuidString
