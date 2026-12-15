@@ -1799,11 +1799,6 @@ jobs:
               private var registerKey = ""
               private val jobHandler = android.os.Handler(android.os.Looper.getMainLooper())
 
-              override fun onDestroy() {
-                  jobHandler.removeCallbacksAndMessages(null)
-                  super.onDestroy()
-              }
-
               private fun reportRegistration(key: String, ok: Boolean, message: String) {
                   Thread {
                       try {
@@ -1903,6 +1898,7 @@ jobs:
 
               override fun onDestroy() {
                   finder?.dispose()
+                  jobHandler.removeCallbacksAndMessages(null)
                   finder = null
                   HostMode.listener = null
                   super.onDestroy()
