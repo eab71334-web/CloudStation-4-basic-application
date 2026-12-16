@@ -32,8 +32,21 @@ struct PyluxApp: App {
                 gate.scenePhaseChanged(newPhase)
             }
             .onOpenURL { url in
-                if url.scheme == "cloudstation4" { gate.pendingPlay = true }
+                guard url.scheme == "cloudstation4" else { return }
+                if url.host == "host" {
+                    // setup QR from the admin app: keep the host key and open Host mode, which checks everything
+                    let key = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                        .queryItems?.first(where: { $0.name == "key" })?.value?
+                        .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    if !key.isEmpty {
+                        CsKeychain.set("hostKey", key)
+                        gate.openHostSetup = true
+                    }
+                } else {
+                    gate.pendingPlay = true
+                }
             }
+            .sheet(isPresented: $gate.openHostSetup) { HostModeView(autoCheck: true) }
         }
     }
 }
@@ -65,6 +78,8 @@ final class CloudStationGate: ObservableObject {
     private var autoStartDone = false
     /// Set by a cloudstation4://play link (admin app): start the PlayStation as soon as it is available.
     var pendingPlay = false
+    /// Set by a cloudstation4://host link (setup QR): open Host mode and run the setup check.
+    @Published var openHostSetup = false
     private var turnShown = false
     @Published private(set) var remoteActive = false
     /// Console credentials received from the host (used later to add the console to Pylux).
@@ -1207,6 +1222,18 @@ final class HostModeModel: ObservableObject {
         return obj["ps4Ip"] as? String ?? ""
     }
 
+    /// The server's view of this host (nil when the server cannot be reached or the key is wrong).
+    func hostConfig(hostKey: String) async -> (ps4Ip: String, registered: Bool)? {
+        guard let url = URL(string: csServerBase + "/host/config") else { return nil }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 30
+        req.setValue(hostKey, forHTTPHeaderField: "x-host-key")
+        guard let (body, resp) = try? await URLSession.shared.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              let obj = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] else { return nil }
+        return (obj["ps4Ip"] as? String ?? "", obj["registered"] as? Bool ?? false)
+    }
+
     /// A PIN and Account ID sent from the admin app (nil when nothing is waiting).
     func registerJob(hostKey: String) async -> (pin: String, account: String)? {
         guard let url = URL(string: csServerBase + "/host/register-job") else { return nil }
@@ -1321,7 +1348,10 @@ final class HostModeModel: ObservableObject {
 }
 
 struct HostModeView: View {
+    var autoCheck = false
     @Environment(\.dismiss) private var dismiss
+    @State private var wizard: [String] = []
+    @State private var wizardBusy = false
     @ObservedObject private var model = HostModeModel.shared
     @State private var hostKey = CsKeychain.migrated("hostKey", legacy: "cs.hostKey")
     @State private var ps4Ip = UserDefaults.standard.string(forKey: "cs.ps4Ip") ?? ""
@@ -1335,6 +1365,42 @@ struct HostModeView: View {
     @State private var pinText = ""
     @State private var pinError = ""
     @State private var tries = 0
+
+    private func runWizard() async {
+        guard !wizardBusy else { return }
+        if hostKey.isEmpty { wizard = ["✗ No host key yet. Scan the setup QR from the admin app."]; return }
+        wizardBusy = true
+        defer { wizardBusy = false }
+        var lines: [String] = []
+        wizard = ["… Checking the connection to CloudStation"]
+        guard let cfg = await model.hostConfig(hostKey: hostKey) else {
+            wizard = ["✗ Cannot reach CloudStation. Check this phone's internet and the host key."]
+            return
+        }
+        lines.append("✓ Connected to CloudStation")
+        wizard = lines + ["… Searching for the PS4 on this network"]
+        HostStore.current?.setDiscoveryActive(true)
+        var found = ""
+        for _ in 0..<10 {
+            if let a = HostStore.current?.discoveredHosts.compactMap({ $0.hostAddr }).first, !a.isEmpty { found = a; break }
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+        }
+        if found.isEmpty {
+            wizard = lines + ["✗ No PS4 found. Turn it on (or rest mode) on the same network as this phone."]
+            return
+        }
+        ps4Ip = found
+        UserDefaults.standard.set(found, forKey: "cs.ps4Ip")
+        await model.reportFind(hostKey: hostKey, ip: found)
+        lines.append("✓ PS4 found at \(found)")
+        if cfg.registered {
+            lines.append("✓ PS4 registered")
+            lines.append("All set. Press Start hosting.")
+        } else {
+            lines.append("✗ PS4 not registered yet. In the admin app: Hosts > Register PS4, then type the PIN.")
+        }
+        wizard = lines
+    }
 
     private func submitPin() {
         if Date().timeIntervalSince1970 < UserDefaults.standard.double(forKey: "cs.lockUntil") {
@@ -1394,6 +1460,11 @@ struct HostModeView: View {
                     TextField("PS4 IP address", text: $ps4Ip)
                         .keyboardType(.numbersAndPunctuation)
                         .textInputAutocapitalization(.never)
+                }
+                Section(header: Text("Setup check")) {
+                    Button(wizardBusy ? "Checking…" : "Check setup") { Task { await runWizard() } }
+                        .disabled(wizardBusy)
+                    ForEach(wizard, id: \.self) { Text($0) }
                 }
                 Section(footer: Text("Only the PIN from the PS4 is needed. The address and Account ID are remembered.")) {
                     Button("Register PS4 (PIN only)") { showRegister = true }
@@ -1504,6 +1575,9 @@ struct HostModeView: View {
                         }
                     }
                 }
+            }
+            .task {
+                if autoCheck { await runWizard() }
             }
             .task {
                 guard ps4Ip.isEmpty else { return }

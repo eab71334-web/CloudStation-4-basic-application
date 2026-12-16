@@ -1674,6 +1674,18 @@ jobs:
                   noteLp.topMargin = dp(12)
                   root.addView(note, noteLp)
 
+                  val wizardBtn = Button(this)
+                  wizardBtn.text = "Check setup"
+                  val wizardView = TextView(this)
+                  wizardView.setTextColor(Color.WHITE)
+                  wizardView.textSize = 15f
+                  wizardBtn.setOnClickListener { runWizard(keyInput.text.toString().trim(), ipInput, wizardView) }
+                  root.addView(wizardBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+                  val wizardLp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                  wizardLp.topMargin = dp(8)
+                  root.addView(wizardView, wizardLp)
+                  if (intent.getBooleanExtra("cs_wizard", false)) runWizard(keyInput.text.toString().trim(), ipInput, wizardView)
+
                   if (ipInput.text.isEmpty()) {
                       val k = keyInput.text.toString().trim()
                       Thread {
@@ -1807,6 +1819,85 @@ jobs:
                           .show()
                   }
                   ask()
+              }
+
+              /** One-tap setup check: network, PS4 on this network, PS4 registered. */
+              private fun runWizard(key: String, input: EditText, out: TextView) {
+                  if (searching || key.isEmpty()) {
+                      if (key.isEmpty()) out.text = "✗ No host key yet. Scan the setup QR from the admin app."
+                      return
+                  }
+                  searching = true
+                  Thread {
+                      val done = StringBuilder()
+                      fun show(extra: String) { val t = done.toString() + extra; runOnUiThread { out.text = t } }
+                      try {
+                          show("… Checking the connection to CloudStation")
+                          var reachable = false
+                          var registered = false
+                          try {
+                              val c = java.net.URL(CloudStationGate.SERVER + "/host/config").openConnection() as java.net.HttpURLConnection
+                              c.connectTimeout = 30000
+                              c.readTimeout = 30000
+                              c.setRequestProperty("x-host-key", key)
+                              if (c.responseCode == 200) {
+                                  reachable = true
+                                  registered = org.json.JSONObject(c.inputStream.bufferedReader().readText()).optBoolean("registered", false)
+                              }
+                              c.disconnect()
+                          } catch (e: Exception) {
+                          }
+                          if (!reachable) {
+                              done.append("✗ Cannot reach CloudStation. Check this phone's internet and the host key.\n")
+                              show("")
+                              return@Thread
+                          }
+                          done.append("✓ Connected to CloudStation\n")
+                          show("… Searching for the PS4 on this network")
+                          var found = ""
+                          var svc: DiscoveryService? = null
+                          try {
+                              svc = DiscoveryService(DiscoveryServiceOptions(
+                                  4UL, DiscoveryManager.DROP_PINGS, DiscoveryManager.PING_MS,
+                                  InetSocketAddress("255.255.255.255", DiscoveryManager.PORT)
+                              ), { hosts -> if (found.isEmpty()) found = hosts.firstOrNull()?.hostAddr ?: "" })
+                          } catch (e: Exception) {
+                          }
+                          var waited = 0
+                          while (found.isEmpty() && waited < 10000) { Thread.sleep(500); waited += 500 }
+                          try { svc?.dispose() } catch (e: Exception) {}
+                          if (found.isEmpty()) {
+                              done.append("✗ No PS4 found. Turn it on (or rest mode) on the same network as this phone.\n")
+                              show("")
+                              return@Thread
+                          }
+                          runOnUiThread { input.setText(found) }
+                          try {
+                              val c = java.net.URL(CloudStationGate.SERVER + "/host/find-result").openConnection() as java.net.HttpURLConnection
+                              c.requestMethod = "POST"
+                              c.connectTimeout = 30000
+                              c.readTimeout = 30000
+                              c.setRequestProperty("Content-Type", "application/json")
+                              c.setRequestProperty("x-host-key", key)
+                              c.doOutput = true
+                              val w = java.io.OutputStreamWriter(c.outputStream, Charsets.UTF_8)
+                              w.write(org.json.JSONObject().put("ip", found).toString())
+                              w.close()
+                              c.responseCode
+                              c.disconnect()
+                          } catch (e: Exception) {
+                          }
+                          done.append("✓ PS4 found at " + found + "\n")
+                          if (registered) {
+                              done.append("✓ PS4 registered\nAll set. Press Start hosting.")
+                          } else {
+                              done.append("✗ PS4 not registered yet. In the admin app: Hosts > Register PS4, then type the PIN.")
+                          }
+                          show("")
+                      } finally {
+                          searching = false
+                      }
+                  }.start()
               }
 
               private var searching = false
@@ -2108,6 +2199,17 @@ jobs:
           class PlayLinkActivity : Activity() {
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
+                  val link = intent?.data
+                  if (link != null && link.host == "host") {
+                      // setup QR from the admin app: keep the host key and open Host mode, which checks everything
+                      val k = link.getQueryParameter("key")?.trim() ?: ""
+                      if (k.isNotEmpty()) {
+                          CsVault.put(getSharedPreferences("cloudstation_host", MODE_PRIVATE), "hostKey", k)
+                          startActivity(Intent(this, HostModeActivity::class.java).putExtra("cs_wizard", true))
+                      }
+                      finish()
+                      return
+                  }
                   CloudStationRemote.pendingPlay = true
                   try {
                       val i = Intent(this, Class.forName("com.metallic.chiaki.main.MainActivity"))
@@ -2519,6 +2621,12 @@ jobs:
                   '                <category android:name="android.intent.category.DEFAULT" />\n'
                   '                <category android:name="android.intent.category.BROWSABLE" />\n'
                   '                <data android:scheme="cloudstation4" android:host="play" />\n'
+                  '            </intent-filter>\n'
+                  '            <intent-filter>\n'
+                  '                <action android:name="android.intent.action.VIEW" />\n'
+                  '                <category android:name="android.intent.category.DEFAULT" />\n'
+                  '                <category android:name="android.intent.category.BROWSABLE" />\n'
+                  '                <data android:scheme="cloudstation4" android:host="host" />\n'
                   '            </intent-filter>\n'
                   '        </activity>\n'
               )
