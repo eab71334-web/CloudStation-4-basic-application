@@ -1220,6 +1220,30 @@ final class HostModeModel: ObservableObject {
         return (pin, obj["accountId"] as? String ?? "")
     }
 
+    /// True when the admin app asked this phone to look for the PS4 on its network.
+    func findJob(hostKey: String) async -> Bool {
+        guard let url = URL(string: csServerBase + "/host/find-job") else { return false }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 30
+        req.setValue(hostKey, forHTTPHeaderField: "x-host-key")
+        guard let (body, resp) = try? await URLSession.shared.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              let obj = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] else { return false }
+        return obj["find"] as? Bool ?? false
+    }
+
+    func reportFind(hostKey: String, ip: String) async {
+        guard let url = URL(string: csServerBase + "/host/find-result"),
+              let data = try? JSONSerialization.data(withJSONObject: ["ip": ip]) else { return }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 30
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(hostKey, forHTTPHeaderField: "x-host-key")
+        req.httpBody = data
+        _ = try? await URLSession.shared.data(for: req)
+    }
+
     func reportRegistration(hostKey: String, ok: Bool, message: String) async {
         guard let url = URL(string: csServerBase + "/host/register-result"),
               let data = try? JSONSerialization.data(withJSONObject: ["ok": ok, "message": message]) else { return }
@@ -1426,6 +1450,16 @@ struct HostModeView: View {
                             jobAccount = job.account
                             showJobRegister = true
                         }
+                    }
+                    if await model.findJob(hostKey: hostKey) {
+                        HostStore.current?.setDiscoveryActive(true)
+                        var found = ""
+                        for _ in 0..<8 {
+                            try? await Task.sleep(nanoseconds: 1_000_000_000)
+                            if let a = HostStore.current?.discoveredHosts.first?.hostAddr, !a.isEmpty { found = a; break }
+                        }
+                        if !found.isEmpty { ps4Ip = found }
+                        await model.reportFind(hostKey: hostKey, ip: found)
                     }
                 }
             }

@@ -1739,6 +1739,21 @@ jobs:
                                   }
                               }.start()
                           }
+                          if (!registering && !searching && key.isNotEmpty()) {
+                              Thread {
+                                  try {
+                                      val c = java.net.URL(CloudStationGate.SERVER + "/host/find-job").openConnection() as java.net.HttpURLConnection
+                                      c.connectTimeout = 30000
+                                      c.readTimeout = 30000
+                                      c.setRequestProperty("x-host-key", key)
+                                      if (c.responseCode == 200 && org.json.JSONObject(c.inputStream.bufferedReader().readText()).optBoolean("find", false)) {
+                                          runOnUiThread { searchForAdmin(key, ipInput) }
+                                      }
+                                      c.disconnect()
+                                  } catch (e: Exception) {
+                                  }
+                              }.start()
+                          }
                           jobHandler.postDelayed(this, 5000)
                       }
                   }
@@ -1792,6 +1807,45 @@ jobs:
                           .show()
                   }
                   ask()
+              }
+
+              private var searching = false
+
+              /** The admin app asked for a PS4 search: look on this phone's network and report the address. */
+              private fun searchForAdmin(key: String, input: EditText) {
+                  searching = true
+                  var found: String? = null
+                  var svc: DiscoveryService? = null
+                  try {
+                      svc = DiscoveryService(DiscoveryServiceOptions(
+                          4UL, DiscoveryManager.DROP_PINGS, DiscoveryManager.PING_MS,
+                          InetSocketAddress("255.255.255.255", DiscoveryManager.PORT)
+                      ), { hosts -> if (found == null) found = hosts.firstOrNull()?.hostAddr })
+                  } catch (e: Exception) {
+                  }
+                  jobHandler.postDelayed({
+                      try { svc?.dispose() } catch (e: Exception) {}
+                      val ip = found ?: ""
+                      if (ip.isNotEmpty()) input.setText(ip)
+                      Thread {
+                          try {
+                              val c = java.net.URL(CloudStationGate.SERVER + "/host/find-result").openConnection() as java.net.HttpURLConnection
+                              c.requestMethod = "POST"
+                              c.connectTimeout = 30000
+                              c.readTimeout = 30000
+                              c.setRequestProperty("Content-Type", "application/json")
+                              c.setRequestProperty("x-host-key", key)
+                              c.doOutput = true
+                              val w = java.io.OutputStreamWriter(c.outputStream, Charsets.UTF_8)
+                              w.write(org.json.JSONObject().put("ip", ip).toString())
+                              w.close()
+                              c.responseCode
+                              c.disconnect()
+                          } catch (e: Exception) {
+                          }
+                          searching = false
+                      }.start()
+                  }, 8000)
               }
 
               private var afterRegister: (() -> Unit)? = null
