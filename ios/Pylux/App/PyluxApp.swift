@@ -1454,6 +1454,90 @@ struct HostModeView: View {
     private var content: some View {
         NavigationStack {
             Form {
+                Section {
+                    HStack(spacing: 10) {
+                        Circle()
+                            .fill(model.running ? Color.green : Color.gray)
+                            .frame(width: 12, height: 12)
+                        Text(model.status.isEmpty ? (model.running ? "Hosting" : "Not hosting") : model.status)
+                            .font(.headline)
+                    }
+                    if !model.consoleStatus.isEmpty {
+                        Text(model.consoleStatus)
+                            .font(.footnote)
+                            .foregroundColor(.secondary)
+                    }
+                    Button {
+                        if model.running {
+                            model.stop()
+                        } else {
+                            CsKeychain.set("hostKey", hostKey)
+                            UserDefaults.standard.set(ps4Ip, forKey: "cs.ps4Ip")
+                            model.start(hostKey: hostKey, ps4Host: ps4Ip)
+                        }
+                    } label: {
+                        Text(model.running ? "Stop hosting" : "Start hosting")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 6)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(model.running ? .red : Color(red: 0.24, green: 0.65, blue: 1.0))
+                    .disabled(!model.running && (hostKey.isEmpty || ps4Ip.isEmpty))
+                    .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+                } header: {
+                    Text("Status")
+                } footer: {
+                    Text("Keep this screen open and the phone plugged in while hosting.")
+                }
+                Section(header: Text("Setup")) {
+                    SecureField("Host key", text: $hostKey)
+                        .textInputAutocapitalization(.never)
+                    TextField("PS4 IP address", text: $ps4Ip)
+                        .keyboardType(.numbersAndPunctuation)
+                        .textInputAutocapitalization(.never)
+                    Button(wizardBusy ? "Checking…" : "Check setup") { Task { await runWizard() } }
+                        .disabled(wizardBusy)
+                    ForEach(wizard, id: \.self) { Text($0).font(.subheadline) }
+                }
+                Section(footer: Text(psnMessage.isEmpty ? "Only the PIN from the PS4 is needed, once. The address and Account ID are remembered." : psnMessage)) {
+                    Button("Register PS4 (PIN only)") { showRegister = true }
+                        .disabled(ps4Ip.isEmpty)
+                    Button("Link PSN account (games list)") {
+                        let saved = SecureStore.shared.npsso
+                        if saved.isEmpty {
+                            showPsnLogin = true
+                        } else {
+                            psnMessage = "Linking…"
+                            Task {
+                                let r = await model.linkPsn(hostKey: hostKey, npsso: saved)
+                                psnMessage = r
+                                if r.contains("expired") { showPsnLogin = true }
+                            }
+                        }
+                    }
+                    .disabled(hostKey.isEmpty)
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(Color(red: 0.027, green: 0.043, blue: 0.078).ignoresSafeArea())
+            .preferredColorScheme(.dark)
+            .navigationTitle("Host mode")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close") { dismiss() }
+                }
+            }
+        }
+    }
+
+    var body: some View {
+        if unlocked { content } else { lockView }
+    }
+
+    private var content: some View {
+        NavigationStack {
+            Form {
                 Section(header: Text("Host settings")) {
                     SecureField("Host key", text: $hostKey)
                         .textInputAutocapitalization(.never)

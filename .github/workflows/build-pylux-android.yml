@@ -1573,46 +1573,100 @@ jobs:
 
                   val root = LinearLayout(this)
                   root.orientation = LinearLayout.VERTICAL
-                  root.setBackgroundColor(Color.rgb(2, 9, 23))
-                  root.setPadding(dp(24), dp(56), dp(24), dp(24))
+                  root.setBackgroundColor(Color.rgb(7, 11, 20))
+                  root.setPadding(dp(20), dp(52), dp(20), dp(28))
+
+                  fun rounded(color: Int, radius: Int, stroke: Int = 0): android.graphics.drawable.GradientDrawable {
+                      val g = android.graphics.drawable.GradientDrawable()
+                      g.setColor(color)
+                      g.cornerRadius = dp(radius).toFloat()
+                      if (stroke != 0) g.setStroke(dp(1), stroke)
+                      return g
+                  }
+                  fun card(label: String): LinearLayout {
+                      val c = LinearLayout(this)
+                      c.orientation = LinearLayout.VERTICAL
+                      c.background = rounded(Color.rgb(15, 22, 38), 20, Color.rgb(32, 44, 70))
+                      c.setPadding(dp(16), dp(14), dp(16), dp(16))
+                      val t = TextView(this)
+                      t.text = label
+                      t.textSize = 11f
+                      t.letterSpacing = 0.12f
+                      t.setTextColor(Color.rgb(120, 136, 168))
+                      t.typeface = Typeface.DEFAULT_BOLD
+                      c.addView(t, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+                      val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                      lp.topMargin = dp(14)
+                      root.addView(c, lp)
+                      return c
+                  }
+                  fun styleInput(e: EditText) {
+                      e.setTextColor(Color.WHITE)
+                      e.setHintTextColor(Color.rgb(100, 112, 140))
+                      e.textSize = 15f
+                      e.background = rounded(Color.rgb(9, 14, 26), 12, Color.rgb(32, 44, 70))
+                      e.setPadding(dp(14), dp(12), dp(14), dp(12))
+                  }
+                  fun styleButton(b: Button, primary: Boolean) {
+                      b.isAllCaps = false
+                      b.textSize = 15f
+                      b.typeface = Typeface.DEFAULT_BOLD
+                      b.stateListAnimator = null
+                      b.minimumHeight = dp(48)
+                      if (primary) {
+                          b.setTextColor(Color.WHITE)
+                          b.background = rounded(Color.rgb(61, 165, 255), 14)
+                      } else {
+                          b.setTextColor(Color.rgb(61, 165, 255))
+                          b.background = rounded(Color.rgb(15, 22, 38), 14, Color.rgb(46, 64, 100))
+                      }
+                  }
+                  fun gap(v: View, top: Int): LinearLayout.LayoutParams {
+                      val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                      lp.topMargin = dp(top)
+                      return lp
+                  }
 
                   val title = TextView(this)
                   title.text = "Host mode"
-                  title.textSize = 26f
+                  title.textSize = 30f
                   title.setTextColor(Color.WHITE)
                   title.typeface = Typeface.DEFAULT_BOLD
-                  title.gravity = Gravity.CENTER
+                  title.gravity = Gravity.START
                   root.addView(title, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+                  val subtitle = TextView(this)
+                  subtitle.text = "Share your PS4 with players"
+                  subtitle.textSize = 14f
+                  subtitle.setTextColor(Color.rgb(120, 136, 168))
+                  root.addView(subtitle, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+                  val statusCard = card("STATUS")
+                  val setupCard = card("SETUP")
+                  val actionsCard = card("ACTIONS")
 
                   val keyInput = EditText(this)
                   keyInput.hint = "Host key"
                   keyInput.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-                  keyInput.setTextColor(Color.WHITE)
-                  keyInput.setHintTextColor(Color.GRAY)
+                  styleInput(keyInput)
                   keyInput.setText(CsVault.get(prefs, "hostKey"))
-                  val keyLp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                  keyLp.topMargin = dp(24)
-                  root.addView(keyInput, keyLp)
+                  setupCard.addView(keyInput, gap(keyInput, 0))
 
                   val ipInput = EditText(this)
                   ipInput.hint = "PS4 IP address"
                   ipInput.inputType = InputType.TYPE_CLASS_TEXT
-                  ipInput.setTextColor(Color.WHITE)
-                  ipInput.setHintTextColor(Color.GRAY)
+                  styleInput(ipInput)
                   ipInput.setText(prefs.getString("ps4Ip", ""))
-                  root.addView(ipInput, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+                  setupCard.addView(ipInput, gap(ipInput, 10))
 
                   statusView = TextView(this)
                   statusView.setTextColor(Color.WHITE)
-                  statusView.textSize = 16f
-                  val statusLp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                  statusLp.topMargin = dp(20)
-                  root.addView(statusView, statusLp)
+                  statusView.textSize = 18f
+                  statusView.typeface = Typeface.DEFAULT_BOLD
+                  statusCard.addView(statusView, gap(statusView, 0))
 
                   consoleView = TextView(this)
-                  consoleView.setTextColor(Color.LTGRAY)
+                  consoleView.setTextColor(Color.rgb(160, 174, 200))
                   consoleView.textSize = 13f
-                  root.addView(consoleView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+                  statusCard.addView(consoleView, gap(consoleView, 4))
 
                   val psnButton = Button(this)
                   psnButton.text = "Link PSN account (games list)"
@@ -1627,7 +1681,8 @@ jobs:
                           else startActivityForResult(Intent(this, com.metallic.chiaki.cloudplay.PsnLoginActivity::class.java), 78)
                       }
                   }
-                  root.addView(psnButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+                  styleButton(psnButton, false)
+                  actionsCard.addView(psnButton, gap(psnButton, 0))
 
                   val registerButton = Button(this)
                   registerButton.text = "Register PS4 (PIN only)"
@@ -1645,11 +1700,11 @@ jobs:
                           )
                       }
                   }
-                  root.addView(registerButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+                  styleButton(registerButton, false)
+                  actionsCard.addView(registerButton, gap(registerButton, 10))
 
                   button = Button(this)
-                  val buttonLp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                  buttonLp.topMargin = dp(20)
+                  styleButton(button, true)
                   button.setOnClickListener {
                       if (HostMode.running) {
                           HostMode.stop()
@@ -1664,26 +1719,24 @@ jobs:
                       }
                       refresh()
                   }
-                  root.addView(button, buttonLp)
+                  statusCard.addView(button, gap(button, 14))
 
                   val note = TextView(this)
                   note.text = "Keep this phone plugged in and the app open while hosting."
-                  note.setTextColor(Color.GRAY)
+                  note.setTextColor(Color.rgb(100, 112, 140))
                   note.textSize = 12f
-                  val noteLp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                  noteLp.topMargin = dp(12)
-                  root.addView(note, noteLp)
+                  note.gravity = Gravity.CENTER
+                  root.addView(note, gap(note, 18))
 
                   val wizardBtn = Button(this)
                   wizardBtn.text = "Check setup"
                   val wizardView = TextView(this)
-                  wizardView.setTextColor(Color.WHITE)
-                  wizardView.textSize = 15f
+                  wizardView.setTextColor(Color.rgb(220, 228, 245))
+                  wizardView.textSize = 14f
+                  styleButton(wizardBtn, false)
                   wizardBtn.setOnClickListener { runWizard(keyInput.text.toString().trim(), ipInput, wizardView) }
-                  root.addView(wizardBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-                  val wizardLp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                  wizardLp.topMargin = dp(8)
-                  root.addView(wizardView, wizardLp)
+                  setupCard.addView(wizardBtn, gap(wizardBtn, 12))
+                  setupCard.addView(wizardView, gap(wizardView, 10))
                   if (intent.getBooleanExtra("cs_wizard", false)) runWizard(keyInput.text.toString().trim(), ipInput, wizardView)
 
                   if (ipInput.text.isEmpty()) {
@@ -1709,7 +1762,11 @@ jobs:
                       }.start()
                   }
 
-                  setContentView(root)
+                  val scroller = android.widget.ScrollView(this)
+                  scroller.setBackgroundColor(Color.rgb(7, 11, 20))
+                  scroller.isFillViewport = true
+                  scroller.addView(root)
+                  setContentView(scroller)
                   lock(root, prefs)
                   // The admin app can send a PIN: pick it up and register the PS4 here.
                   val jobLoop = object : Runnable {
