@@ -371,6 +371,7 @@ jobs:
 
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
+                  CsL.load(this)
 
                   val root = LinearLayout(this)
                   root.orientation = LinearLayout.VERTICAL
@@ -387,7 +388,7 @@ jobs:
                   root.addView(title, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
                   val input = EditText(this)
-                  input.hint = "Access Code"
+                  input.hint = CsL.t("Access Code")
                   input.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
                   input.gravity = Gravity.CENTER
                   input.textSize = 20f
@@ -406,7 +407,7 @@ jobs:
                   root.addView(error, errorLp)
 
                   val button = Button(this)
-                  button.text = "Enter"
+                  button.text = CsL.t("Enter")
                   val buttonLp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                   buttonLp.topMargin = dp(16)
                   button.setOnClickListener {
@@ -435,6 +436,19 @@ jobs:
                   rights.setTextColor(Color.GRAY)
                   rights.gravity = Gravity.CENTER
                   root.addView(rights)
+
+                  val langBtn = Button(this)
+                  langBtn.text = if (CsL.ar) "English" else "العربية"
+                  langBtn.setOnClickListener { CsL.toggle(this); recreate() }
+                  root.addView(langBtn)
+                  val guideBtn = Button(this)
+                  guideBtn.text = if (CsL.ar) "📖 دليل الاستخدام" else "📖 Guide"
+                  guideBtn.setOnClickListener {
+                      val msg = if (CsL.ar) "١. اطلب من المالك كود الدخول.\n٢. اكتب الكود واضغط «دخول».\n٣. انتظر هوست متاح (قد تدخل الطابور).\n٤. افتح الألعاب (أيقونة الذراعين) واختر لعبة ثم «العب».\n٥. استخدم ذراع بلوتوث أو أزرار الشاشة.\n\nمشاكل: «لا يوجد اتصال» = تأكد من الإنترنت. «الهوست غير متصل» = المالك لم يشغّل وضع الهوست. الخطأ 0x00000002 = الـPS4 لم يردّ، أخبر المالك." else "1. Ask the owner for an access code.\n2. Type it and tap Enter.\n3. Wait for a free host (you may join a queue).\n4. Open Games (two-controllers icon), pick a game, tap Play.\n5. Use a Bluetooth controller or on-screen buttons.\n\nProblems: No connection = check internet. Host offline = owner has not started Host mode. Error 0x00000002 = the PS4 did not answer, tell the owner."
+                      android.app.AlertDialog.Builder(this).setTitle(if (CsL.ar) "دليل الاستخدام" else "Guide").setMessage(msg).setPositiveButton(CsL.t("OK"), null).show()
+                  }
+                  root.addView(guideBtn)
+                  if (CsL.ar) root.layoutDirection = android.view.View.LAYOUT_DIRECTION_RTL
 
                   setContentView(root)
               }
@@ -1343,12 +1357,12 @@ jobs:
                   val remote = Button(activity)
                   val host = Button(activity)
                   val gamesBtn = Button(activity)
-                  gamesBtn.text = "Games"
+                  gamesBtn.text = CsL.t("Games")
                   gamesBtn.setCompoundDrawablesWithIntrinsicBounds(GamepadsDrawable(), null, null, null)
                   gamesBtn.compoundDrawablePadding = (8 * dp).toInt()
                   gamesBtn.setOnClickListener { activity.startActivity(Intent(activity, GamesActivity::class.java)) }
-                  remote.text = "Remote"
-                  host.text = "Host"
+                  remote.text = CsL.t("Remote")
+                  host.text = CsL.t("Host")
                   var state = ""
                   var position = 0
 
@@ -1464,7 +1478,7 @@ jobs:
                       if (CloudStationRemote.active) {
                           CloudStationRemote.stopRemote(activity)
                           paint()
-                          Toast.makeText(activity, "Remote stopped", Toast.LENGTH_SHORT).show()
+                          Toast.makeText(activity, CsL.t("Remote stopped"), Toast.LENGTH_SHORT).show()
                       } else if (position > 0 && state != "available") {
                           call("/api/queue/leave", "POST")
                       } else if (state == "busy") {
@@ -1747,6 +1761,7 @@ jobs:
 
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
+                  CsL.load(this)
                   window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                   val prefs = getSharedPreferences("cloudstation_host", MODE_PRIVATE)
 
@@ -1807,14 +1822,14 @@ jobs:
                   }
 
                   val title = TextView(this)
-                  title.text = "Host mode"
+                  title.text = CsL.t("Host mode")
                   title.textSize = 30f
                   title.setTextColor(Color.WHITE)
                   title.typeface = Typeface.DEFAULT_BOLD
                   title.gravity = Gravity.START
                   root.addView(title, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
                   val subtitle = TextView(this)
-                  subtitle.text = "Share your PS4 with players"
+                  subtitle.text = CsL.t("Share your PS4 with players")
                   subtitle.textSize = 14f
                   subtitle.setTextColor(Color.rgb(120, 136, 168))
                   root.addView(subtitle, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -1823,20 +1838,20 @@ jobs:
                   val actionsCard = card("ACTIONS")
 
                   val keyInput = EditText(this)
-                  keyInput.hint = "Host key"
+                  keyInput.hint = CsL.t("Host key")
                   keyInput.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
                   styleInput(keyInput)
                   keyInput.setText(CsVault.get(prefs, "hostKey"))
                   setupCard.addView(keyInput, gap(keyInput, 0))
 
                   val ipInput = EditText(this)
-                  ipInput.hint = "PS4 IP address"
+                  ipInput.hint = CsL.t("PS4 IP address")
                   ipInput.inputType = InputType.TYPE_CLASS_TEXT
                   styleInput(ipInput)
                   ipInput.setText(prefs.getString("ps4Ip", ""))
                   setupCard.addView(ipInput, gap(ipInput, 10))
                   val portInput = EditText(this)
-                  portInput.hint = "FTP port (2121)"
+                  portInput.hint = CsL.t("FTP port (2121)")
                   portInput.setText(prefs.getString("ftpPort", "2121"))
                   portInput.inputType = android.text.InputType.TYPE_CLASS_NUMBER
                   styleInput(portInput)
@@ -1854,11 +1869,11 @@ jobs:
                   statusCard.addView(consoleView, gap(consoleView, 4))
 
                   val psnButton = Button(this)
-                  psnButton.text = "Link PSN account (games list)"
+                  psnButton.text = CsL.t("Link PSN account (games list)")
                   psnButton.setOnClickListener {
                       val key = keyInput.text.toString().trim()
                       if (key.isEmpty()) {
-                          Toast.makeText(this, "Enter the host key first", Toast.LENGTH_SHORT).show()
+                          Toast.makeText(this, CsL.t("Enter the host key first"), Toast.LENGTH_SHORT).show()
                       } else {
                           psnKey = key
                           val saved = com.metallic.chiaki.common.Preferences(this).getNpssoToken()
@@ -1870,11 +1885,11 @@ jobs:
                   actionsCard.addView(psnButton, gap(psnButton, 0))
 
                   val registerButton = Button(this)
-                  registerButton.text = "Register PS4 (PIN only)"
+                  registerButton.text = CsL.t("Register PS4 (PIN only)")
                   registerButton.setOnClickListener {
                       val ip = ipInput.text.toString().trim()
                       if (ip.isEmpty()) {
-                          android.widget.Toast.makeText(this, "Waiting for the PS4 address...", android.widget.Toast.LENGTH_SHORT).show()
+                          android.widget.Toast.makeText(this, CsL.t("Waiting for the PS4 address..."), android.widget.Toast.LENGTH_SHORT).show()
                       } else {
                           afterRegister = { button.performClick() }
                           startActivityForResult(
@@ -1888,7 +1903,7 @@ jobs:
                   styleButton(registerButton, false)
                   actionsCard.addView(registerButton, gap(registerButton, 10))
                   val scanButton = Button(this)
-                  scanButton.text = "Scan games from PS4"
+                  scanButton.text = CsL.t("Scan games from PS4")
                   styleButton(scanButton, false)
                   scanButton.setOnClickListener { scanGames(keyInput.text.toString().trim(), ipInput.text.toString().trim(), portInput.text.toString().trim().toIntOrNull() ?: 2121) }
                   actionsCard.addView(scanButton, gap(scanButton, 10))
@@ -1912,14 +1927,14 @@ jobs:
                   statusCard.addView(button, gap(button, 14))
 
                   val note = TextView(this)
-                  note.text = "Keep this phone plugged in and the app open while hosting."
+                  note.text = CsL.t("Keep this phone plugged in and the app open while hosting.")
                   note.setTextColor(Color.rgb(100, 112, 140))
                   note.textSize = 12f
                   note.gravity = Gravity.CENTER
                   root.addView(note, gap(note, 18))
 
                   val wizardBtn = Button(this)
-                  wizardBtn.text = "Check setup"
+                  wizardBtn.text = CsL.t("Check setup")
                   val wizardView = TextView(this)
                   wizardView.setTextColor(Color.rgb(220, 228, 245))
                   wizardView.textSize = 14f
@@ -2040,7 +2055,7 @@ jobs:
                   root.visibility = View.INVISIBLE
                   fun ask() {
                       if (System.currentTimeMillis() < prefs.getLong("lockUntil", 0L)) {
-                          Toast.makeText(this, "Locked. Try again in a few minutes.", Toast.LENGTH_LONG).show()
+                          Toast.makeText(this, CsL.t("Locked. Try again in a few minutes."), Toast.LENGTH_LONG).show()
                           finish()
                           return
                       }
@@ -2052,14 +2067,14 @@ jobs:
                           .setTitle(if (first) "Set a lock code for Host mode" else "Host mode is locked")
                           .setView(input)
                           .setCancelable(false)
-                          .setPositiveButton("OK") { _, _ ->
+                          .setPositiveButton(CsL.t("OK")) { _, _ ->
                               val pin = input.text.toString()
                               if (first) {
                                   if (pin.length >= 4) {
                                       CsVault.setPin(prefs, pin)
                                       root.visibility = View.VISIBLE
                                   } else {
-                                      Toast.makeText(this, "Use at least 4 digits", Toast.LENGTH_SHORT).show()
+                                      Toast.makeText(this, CsL.t("Use at least 4 digits"), Toast.LENGTH_SHORT).show()
                                       ask()
                                   }
                               } else if (CsVault.checkPin(prefs, pin)) {
@@ -2072,12 +2087,12 @@ jobs:
                                       finish()
                                   } else {
                                       prefs.edit().putInt("lockTries", n).apply()
-                                      Toast.makeText(this, "Wrong code", Toast.LENGTH_SHORT).show()
+                                      Toast.makeText(this, CsL.t("Wrong code"), Toast.LENGTH_SHORT).show()
                                       ask()
                                   }
                               }
                           }
-                          .setNegativeButton("Cancel") { _, _ -> finish() }
+                          .setNegativeButton(CsL.t("Cancel")) { _, _ -> finish() }
                           .show()
                   }
                   ask()
@@ -2086,7 +2101,7 @@ jobs:
               /** One-tap setup check: network, PS4 on this network, PS4 registered. */
               private fun runWizard(key: String, input: EditText, out: TextView) {
                   if (searching || key.isEmpty()) {
-                      if (key.isEmpty()) out.text = "✗ No host key yet. Scan the setup QR from the admin app."
+                      if (key.isEmpty()) out.text = CsL.t("✗ No host key yet. Scan the setup QR from the admin app.")
                       return
                   }
                   searching = true
@@ -2191,12 +2206,12 @@ jobs:
                   if (scanning) return
                   getSharedPreferences("cloudstation_host", MODE_PRIVATE).edit().putString("ftpPort", port.toString()).apply()
                   if (key.isEmpty() || ip.isEmpty()) {
-                      Toast.makeText(this, "The host key and the PS4 address are needed first", Toast.LENGTH_SHORT).show()
+                      Toast.makeText(this, CsL.t("The host key and the PS4 address are needed first"), Toast.LENGTH_SHORT).show()
                       if (key.isNotEmpty()) reportScan(key, emptyList(), "The host phone does not know the PS4 address yet")
                       return
                   }
                   scanning = true
-                  Toast.makeText(this, "Reading games from the PS4...", Toast.LENGTH_SHORT).show()
+                  Toast.makeText(this, CsL.t("Reading games from the PS4..."), Toast.LENGTH_SHORT).show()
                   Thread {
                       try {
                           val r = PsGameScan.scan(ip, port)
@@ -2278,7 +2293,7 @@ jobs:
 
               /** Gives the PSN login to the server (stored encrypted with the host key) so it can read the game list. */
               private fun sendPsn(key: String, npsso: String) {
-                  Toast.makeText(this, "Linking PSN...", Toast.LENGTH_SHORT).show()
+                  Toast.makeText(this, CsL.t("Linking PSN..."), Toast.LENGTH_SHORT).show()
                   Thread {
                       var msg: String
                       try {
@@ -2331,7 +2346,7 @@ jobs:
 
               /** Fills in the address of the PS4 found on this network. */
               private fun findPs4(input: EditText) {
-                  input.hint = "Searching for the PS4..."
+                  input.hint = CsL.t("Searching for the PS4...")
                   try {
                       val onHosts: (List<DiscoveryHost>) -> Unit = { hosts ->
                           val address = hosts.firstOrNull()?.hostAddr
@@ -2342,7 +2357,7 @@ jobs:
                           InetSocketAddress("255.255.255.255", DiscoveryManager.PORT)
                       ), onHosts)
                   } catch (e: Exception) {
-                      input.hint = "PS4 IP address"
+                      input.hint = CsL.t("PS4 IP address")
                   }
               }
 
@@ -2437,6 +2452,7 @@ jobs:
 
           GAMES = r'''package com.pylux.stream.cloudstation
 
+
           import android.app.Activity
           import android.app.Dialog
           import android.content.Context
@@ -2510,6 +2526,7 @@ jobs:
           class PlayLinkActivity : Activity() {
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
+                  CsL.load(this)
                   val link = intent?.data
                   if (link != null && link.host == "host") {
                       // setup QR from the admin app: keep the host key and open Host mode, which checks everything
@@ -2565,6 +2582,7 @@ jobs:
 
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
+                  CsL.load(this)
                   val root = LinearLayout(this)
                   root.orientation = LinearLayout.VERTICAL
                   root.setBackgroundColor(Color.rgb(2, 9, 23))
@@ -2579,7 +2597,7 @@ jobs:
                   val titles = LinearLayout(this)
                   titles.orientation = LinearLayout.VERTICAL
                   val title = TextView(this)
-                  title.text = "Games"
+                  title.text = CsL.t("Games")
                   title.textSize = 26f
                   title.typeface = Typeface.DEFAULT_BOLD
                   title.setTextColor(Color.WHITE)
@@ -2592,7 +2610,7 @@ jobs:
                   tlp.marginStart = dp(10)
                   head.addView(titles, tlp)
                   val close = Button(this)
-                  close.text = "Close"
+                  close.text = CsL.t("Close")
                   close.isAllCaps = false
                   close.setTextColor(Color.WHITE)
                   val cb = GradientDrawable()
@@ -2615,7 +2633,7 @@ jobs:
                   empty.setTextColor(Color.LTGRAY)
                   empty.textSize = 16f
                   empty.gravity = Gravity.CENTER
-                  empty.text = "Loading..."
+                  empty.text = CsL.t("Loading...")
                   frame.addView(empty, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
                   root.addView(frame, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
                   setContentView(root)
@@ -2629,7 +2647,7 @@ jobs:
                       main.post {
                           if (isDestroyed) return@post
                           if (r == null || r.first != 200) {
-                              empty.text = "No connection"
+                              empty.text = CsL.t("No connection")
                               return@post
                           }
                           val j = r.second
@@ -2741,7 +2759,7 @@ jobs:
                   val last = g.optString("lastPlayed", "")
                   if (last.length >= 10) {
                       val l = TextView(this)
-                      l.text = "Last played " + last.substring(0, 10)
+                      l.text = CsL.t("Last played ") + last.substring(0, 10)
                       l.setTextColor(Color.GRAY)
                       l.textSize = 13f
                       l.gravity = Gravity.CENTER
@@ -2765,7 +2783,7 @@ jobs:
                   page.addView(note, nt)
 
                   val play = Button(this)
-                  play.text = "Play"
+                  play.text = CsL.t("Play")
                   play.textSize = 18f
                   play.isAllCaps = false
                   play.setTextColor(Color.WHITE)
@@ -2775,7 +2793,7 @@ jobs:
                   play.background = pb
                   play.setOnClickListener {
                       if (CloudStationRemote.active) {
-                          Toast.makeText(this, "Already connected", Toast.LENGTH_SHORT).show()
+                          Toast.makeText(this, CsL.t("Already connected"), Toast.LENGTH_SHORT).show()
                       } else {
                           d.dismiss()
                           finish()
@@ -2787,7 +2805,7 @@ jobs:
                   page.addView(play, plp)
 
                   val back = Button(this)
-                  back.text = "Back"
+                  back.text = CsL.t("Back")
                   back.isAllCaps = false
                   back.setTextColor(Color.LTGRAY)
                   back.setBackgroundColor(Color.TRANSPARENT)
@@ -2798,6 +2816,116 @@ jobs:
                   d.show()
               }
           }
+          object CsL {
+              @Volatile var ar: Boolean = true
+              fun load(c: android.content.Context) {
+                  ar = c.getSharedPreferences("cs_lang", android.content.Context.MODE_PRIVATE).getString("lang", "ar") == "ar"
+              }
+              fun toggle(c: android.content.Context) {
+                  ar = !ar
+                  c.getSharedPreferences("cs_lang", android.content.Context.MODE_PRIVATE).edit().putString("lang", if (ar) "ar" else "en").apply()
+              }
+              fun t(s: String): String = if (ar) (map[s] ?: s) else s
+              private val map: Map<String, String> = mapOf(
+                  "No connection" to "لا يوجد اتصال",
+                  "Looking for a free host…" to "نبحث عن هوست متاح…",
+                  "No host available right now" to "لا يوجد هوست متاح الآن",
+                  "The host has no console registered yet" to "لم يتم تسجيل أي PS4 على الهوست بعد",
+                  "Could not open the local ports" to "تعذّر فتح المنافذ المحلية",
+                  "Starting the game…" to "جاري تشغيل اللعبة…",
+                  "Connected, but the console could not be added to the list" to "تم الاتصال لكن تعذّرت إضافة الجهاز للقائمة",
+                  "Your access was suspended" to "تم إيقاف دخولك",
+                  "Access removed" to "تمت إزالة الدخول",
+                  "Access Code" to "كود الدخول",
+                  "Enter" to "دخول",
+                  "Host mode" to "وضع الهوست",
+                  "Stopped" to "متوقف",
+                  "Connecting to server…" to "جاري الاتصال بالسيرفر…",
+                  "Online, waiting for a player" to "متصل، ننتظر لاعباً",
+                  "PlayStation" to "بلايستيشن",
+                  "Starting…" to "جاري البدء…",
+                  "Stop remote" to "إيقاف",
+                  "Could not reach the server" to "تعذّر الوصول للسيرفر",
+                  "Console not shared: open this from the main screen" to "لم تتم مشاركة الجهاز: افتح هذا من الشاشة الرئيسية",
+                  "No registered console found. Register your PS4 in CloudStation-4 first." to "لا يوجد PS4 مسجّل. سجّل الـPS4 في CloudStation-4 أولاً.",
+                  "Sharing console…" to "جاري مشاركة الجهاز…",
+                  "Could not share the console" to "تعذّرت مشاركة الجهاز",
+                  "✗ No host key yet. Scan the setup QR from the admin app." to "✗ لا يوجد مفتاح هوست. امسح كود QR من تطبيق الأدمن.",
+                  "… Checking the connection to CloudStation" to "… فحص الاتصال بـCloudStation",
+                  "✗ Cannot reach CloudStation. Check this phone's internet and the host key." to "✗ تعذّر الوصول لـCloudStation. تأكد من إنترنت هذا التلفون ومن مفتاح الهوست.",
+                  "✓ Connected to CloudStation" to "✓ متصل بـCloudStation",
+                  "… Searching for the PS4 on this network" to "… البحث عن الـPS4 على هذه الشبكة",
+                  "✗ No PS4 found. Turn it on (or rest mode) on the same network as this phone." to "✗ لم نجد PS4. شغّله (أو وضع الراحة) على نفس شبكة هذا التلفون.",
+                  "✓ PS4 registered" to "✓ الـPS4 مسجّل",
+                  "All set. Press Start hosting." to "كل شيء جاهز. اضغط بدء الاستضافة.",
+                  "✗ PS4 not registered yet. In the admin app: Hosts > Register PS4, then type the PIN." to "✗ الـPS4 غير مسجّل بعد. في تطبيق الأدمن: الهوستات ← تسجيل الـPS4 ثم اكتب الـPIN.",
+                  "Locked. Try again in a few minutes." to "مقفل. حاول بعد دقائق.",
+                  "Use at least 4 digits" to "استخدم 4 أرقام على الأقل",
+                  "Wrong code" to "الرمز خاطئ",
+                  "Enter the lock code to open Host mode." to "اكتب رمز القفل لفتح وضع الهوست.",
+                  "Set a lock code (4 digits or more). You will need it every time you open Host mode." to "حدّد رمز قفل (4 أرقام أو أكثر). ستحتاجه كل مرة تفتح فيها وضع الهوست.",
+                  "Lock code" to "رمز القفل",
+                  "New lock code" to "رمز قفل جديد",
+                  "This deletes the lock code and the saved host key. Link the host again with the setup QR from the admin app." to "سيتم حذف رمز القفل ومفتاح الهوست المحفوظ. اربط الهوست من جديد بكود QR من تطبيق الأدمن.",
+                  "Forgot the code? Reset Host mode" to "نسيت الرمز؟ إعادة ضبط وضع الهوست",
+                  "Reset Host mode?" to "إعادة ضبط وضع الهوست؟",
+                  "Reset" to "إعادة ضبط",
+                  "Cancel" to "إلغاء",
+                  "The lock code and the host key are deleted. You will set a new code and scan the setup QR again." to "تم حذف رمز القفل ومفتاح الهوست. ستحدد رمزاً جديداً وتمسح كود QR من جديد.",
+                  "Close" to "إغلاق",
+                  "Hosting" to "يستضيف",
+                  "Not hosting" to "لا يستضيف",
+                  "Stop hosting" to "إيقاف الاستضافة",
+                  "Start hosting" to "بدء الاستضافة",
+                  "Status" to "الحالة",
+                  "Keep this screen open and the phone plugged in while hosting." to "اترك هذه الشاشة مفتوحة والتلفون موصولاً بالشاحن أثناء الاستضافة.",
+                  "Setup" to "الإعداد",
+                  "Host key" to "مفتاح الهوست",
+                  "PS4 IP address" to "عنوان الـPS4 (IP)",
+                  "FTP port (2121)" to "منفذ FTP (2121)",
+                  "Checking…" to "جاري الفحص…",
+                  "Check setup" to "فحص الإعداد",
+                  "Only the PIN from the PS4 is needed, once. The address and Account ID are remembered." to "تحتاج فقط PIN من الـPS4 مرة واحدة. العنوان وAccount ID يُحفظان.",
+                  "Register PS4 (PIN only)" to "تسجيل الـPS4 (PIN فقط)",
+                  "Link PSN account (games list)" to "ربط حساب PSN (قائمة الألعاب)",
+                  "Linking…" to "جاري الربط…",
+                  "Reading games…" to "جاري قراءة الألعاب…",
+                  "Scan games from PS4" to "قراءة الألعاب من الـPS4",
+                  "The host phone does not know the PS4 address yet" to "تلفون الهوست لا يعرف عنوان الـPS4 بعد",
+                  "PS4 is in rest mode" to "الـPS4 في وضع الراحة",
+                  "PS4 not reachable" to "لا يمكن الوصول للـPS4",
+                  "PS4 status unknown" to "حالة الـPS4 غير معروفة",
+                  "The PS4 host is offline right now" to "هوست الـPS4 غير متصل الآن",
+                  "No games yet.\nThe owner has to link a PSN account on the host phone." to "لا توجد ألعاب بعد.\nعلى المالك إضافة الألعاب من تطبيق الأدمن.",
+                  "Loading…" to "جاري التحميل…",
+                  "This game is open on the PS4 now. You will join it." to "هذه اللعبة مفتوحة على الـPS4 الآن. ستنضم إليها.",
+                  "The PS4 home opens, then pick this game." to "تفتح الشاشة الرئيسية للـPS4 ثم اختر هذه اللعبة.",
+                  "Play" to "العب",
+                  "Back" to "رجوع",
+                  "No games found in the PS4 folders" to "لم نجد ألعاباً في مجلدات الـPS4",
+                  "Guide" to "الدليل",
+                  "Games" to "الألعاب",
+                  "Remote" to "تحكم",
+                  "Host" to "هوست",
+                  "Remote stopped" to "تم إيقاف التحكم",
+                  "Share your PS4 with players" to "شارك الـPS4 مع اللاعبين",
+                  "Enter the host key first" to "اكتب مفتاح الهوست أولاً",
+                  "Waiting for the PS4 address..." to "ننتظر عنوان الـPS4...",
+                  "Keep this phone plugged in and the app open while hosting." to "اترك هذا التلفون موصولاً بالشاحن والتطبيق مفتوحاً أثناء الاستضافة.",
+                  "OK" to "حسناً",
+                  "The host key and the PS4 address are needed first" to "يلزم مفتاح الهوست وعنوان الـPS4 أولاً",
+                  "Reading games from the PS4..." to "جاري قراءة الألعاب من الـPS4...",
+                  "Linking PSN..." to "جاري ربط PSN...",
+                  "Searching for the PS4..." to "نبحث عن الـPS4...",
+                  "Loading..." to "جاري التحميل...",
+                  "Last played " to "آخر لعب ",
+                  "Already connected" to "متصل بالفعل",
+                  "Starting..." to "جاري البدء...",
+                  "  •  Playing: " to "  •  يلعب: ",
+                  "Another game is open now: " to "لعبة أخرى مفتوحة الآن: ",
+              )
+          }
+
           '''
 
           NOWACT = r'''package com.pylux.stream.cloudstation
@@ -2827,6 +2955,7 @@ jobs:
 
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
+                  CsL.load(this)
                   val info = intent.getParcelableExtra<ConnectInfo>(StreamActivity.EXTRA_CONNECT_INFO)
                   if (info == null) {
                       finish()
@@ -2865,7 +2994,7 @@ jobs:
                   root.addView(title, lp)
 
                   val sub = TextView(this)
-                  sub.text = "Starting..."
+                  sub.text = CsL.t("Starting...")
                   sub.setTextColor(Color.rgb(0, 160, 228))
                   sub.gravity = Gravity.CENTER
                   root.addView(sub, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
