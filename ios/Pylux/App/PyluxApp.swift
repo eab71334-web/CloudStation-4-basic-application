@@ -124,7 +124,7 @@ final class CloudStationGate: ObservableObject {
             body: ["code": clean, "deviceId": deviceId],
             auth: false
         ) else {
-            errorMessage = "No connection"
+            errorMessage = csT("No connection")
             return
         }
         if status == 200, let t = obj["token"] as? String {
@@ -153,18 +153,18 @@ final class CloudStationGate: ObservableObject {
 
     func startRemote() async {
         guard isAuthorized, !remoteActive else { return }
-        remoteStatus = "Looking for a free host…"
+        remoteStatus = csT("Looking for a free host…")
         guard let (st, obj) = await request("/api/connect") else {
-            remoteStatus = "No connection"
+            remoteStatus = csT("No connection")
             return
         }
-        if st == 503 { remoteStatus = "No host available right now"; return }
+        if st == 503 { remoteStatus = csT("No host available right now"); return }
         guard st == 200, let ticket = obj["ticket"] as? String else {
             remoteStatus = (obj["error"] as? String) ?? "Error"
             return
         }
         guard let (cst, cobj) = await request("/api/console/\(ticket)", method: "GET"), cst == 200 else {
-            remoteStatus = "The host has no console registered yet"
+            remoteStatus = csT("The host has no console registered yet")
             return
         }
         guard let tok = token else { return }
@@ -175,7 +175,7 @@ final class CloudStationGate: ObservableObject {
         do {
             try proxy.start(token: tok, ticket: ticket)
         } catch {
-            remoteStatus = "Could not open the local ports"
+            remoteStatus = csT("Could not open the local ports")
             return
         }
         remoteProxy = proxy
@@ -183,10 +183,10 @@ final class CloudStationGate: ObservableObject {
         remoteConsole = console
         remoteActive = true
         if addRemoteConsoleToPylux(console) {
-            remoteStatus = "Starting the game…"
+            remoteStatus = csT("Starting the game…")
             openStream(console)
         } else {
-            remoteStatus = "Connected, but the console could not be added to the list"
+            remoteStatus = csT("Connected, but the console could not be added to the list")
         }
     }
 
@@ -294,7 +294,7 @@ final class CloudStationGate: ObservableObject {
         remoteActive = false
         removeRemoteConsoleFromPylux()
         if reason == "access revoked" {
-            revoke(message: "Your access was suspended")
+            revoke(message: csT("Your access was suspended"))
         } else {
             remoteStatus = "Remote session ended (\(reason))"
         }
@@ -351,7 +351,7 @@ final class CloudStationGate: ObservableObject {
     }
 
     private func revokeMessage(_ obj: [String: Any]) -> String {
-        (obj["error"] as? String) == "banned" ? "Your access was suspended" : "Access removed"
+        (obj["error"] as? String) == "banned" ? csT("Your access was suspended") : csT("Access removed")
     }
 
     private func beginSession() async {
@@ -439,6 +439,8 @@ struct CodeGateView: View {
     @EnvironmentObject private var gate: CloudStationGate
     @State private var code = ""
     @State private var showHostMode = false
+    @State private var showGuide = false
+    @AppStorage("cs.lang") private var csLang = "ar"
 
     private let bg = Color(red: 0.06, green: 0.06, blue: 0.09)
     private let blue = Color(red: 0.0, green: 0.62, blue: 0.89)
@@ -452,7 +454,7 @@ struct CodeGateView: View {
                     .aspectRatio(contentMode: .fit)
                     .frame(height: 140)
 
-                TextField("Access Code", text: $code)
+                TextField(csT("Access Code"), text: $code)
                     .textInputAutocapitalization(.characters)
                     .disableAutocorrection(true)
                     .multilineTextAlignment(.center)
@@ -475,7 +477,7 @@ struct CodeGateView: View {
                         if gate.isChecking {
                             ProgressView()
                         } else {
-                            Text("Enter").font(.system(size: 17, weight: .semibold))
+                            Text(csT("Enter")).font(.system(size: 17, weight: .semibold))
                         }
                     }
                     .frame(maxWidth: .infinity)
@@ -486,10 +488,19 @@ struct CodeGateView: View {
                 }
                 .disabled(gate.isChecking || code.trimmingCharacters(in: .whitespaces).isEmpty)
 
-                Button("Host mode") { showHostMode = true }
+                Button(csT("Host mode")) { showHostMode = true }
                     .font(.footnote)
                     .foregroundColor(.gray)
                     .padding(.top, 12)
+
+                HStack(spacing: 24) {
+                    Button(csLang == "ar" ? "English" : "العربية") {
+                        csLang = (csLang == "ar") ? "en" : "ar"
+                    }
+                    Button(csLang == "ar" ? "📖 دليل الاستخدام" : "📖 Guide") { showGuide = true }
+                }
+                .font(.footnote)
+                .foregroundColor(blue)
 
                 Text("© 2026 Krg")
                     .font(.caption2)
@@ -497,6 +508,8 @@ struct CodeGateView: View {
             }
             .padding(28)
         }
+        .sheet(isPresented: $showGuide) { CsGuideView() }
+        .environment(\.layoutDirection, csLang == "ar" ? .rightToLeft : .leftToRight)
         .preferredColorScheme(.dark)
         .sheet(isPresented: $showHostMode) { HostModeView() }
     }
@@ -641,7 +654,7 @@ final class RelayHost: @unchecked Sendable {
             self.socket?.close()
             self.socket = nil
             self.closeAll()
-            self.onStatus?("Stopped")
+            self.onStatus?(csT("Stopped"))
         }
     }
 
@@ -652,7 +665,7 @@ final class RelayHost: @unchecked Sendable {
         s.onBinary = { [weak self] d in self?.q.async { self?.handleFrame(d) } }
         s.onText = { [weak self] obj in self?.q.async { self?.handleControl(obj) } }
         s.onClose = { [weak self] reason in self?.q.async { self?.closedByServer(reason) } }
-        onStatus?("Connecting to server…")
+        onStatus?(csT("Connecting to server…"))
         s.connect(url: url, headers: ["x-host-key": hostKey])
     }
 
@@ -667,13 +680,13 @@ final class RelayHost: @unchecked Sendable {
     private func handleControl(_ obj: [String: Any]) {
         switch obj["type"] as? String {
         case "hello":
-            onStatus?("Online, waiting for a player")
+            onStatus?(csT("Online, waiting for a player"))
         case "client_connected":
             closeAll()
             onStatus?("Player connected: \(obj["name"] as? String ?? "")")
         case "client_left":
             closeAll()
-            onStatus?("Online, waiting for a player")
+            onStatus?(csT("Online, waiting for a player"))
         default:
             break
         }
@@ -1028,11 +1041,11 @@ struct RemoteLaunchView: View {
                         Image("PyluxLogo").resizable().scaledToFit()
                     }
                     .frame(width: 220, height: 220)
-                    Text(launch.gameName.isEmpty ? "PlayStation" : launch.gameName)
+                    Text(launch.gameName.isEmpty ? csT("PlayStation") : launch.gameName)
                         .font(.title2.bold())
                         .foregroundColor(.white)
                         .multilineTextAlignment(.center)
-                    Text("Starting…")
+                    Text(csT("Starting…"))
                         .foregroundColor(Color(red: 0.0, green: 0.62, blue: 0.89))
                 }
                 .padding(24)
@@ -1071,7 +1084,7 @@ struct RemoteOverlay: View {
     }
 
     private var buttonTitle: String {
-        if gate.remoteActive { return "Stop remote" }
+        if gate.remoteActive { return csT("Stop remote") }
         if gate.queuePosition > 0 && gate.hostState != "available" { return "خروج من الدور" }
         if gate.hostState == "busy" { return "انتظر دوري" }
         return "Remote"
@@ -1159,7 +1172,7 @@ final class HostModeModel: ObservableObject {
     /// One shared instance so hosting keeps running after the Host screen is closed.
     static let shared = HostModeModel()
 
-    @Published var status = "Stopped"
+    @Published var status = csT("Stopped")
     @Published var consoleStatus = ""
     @Published var running = false
     private var host: RelayHost?
@@ -1223,7 +1236,7 @@ final class HostModeModel: ObservableObject {
             if code == 200, (obj["ok"] as? Bool) == true { return "Done: \(obj["count"] as? Int ?? 0) games found" }
             return "Failed: \(obj["error"] as? String ?? "code \(code)")"
         } catch {
-            return "Could not reach the server"
+            return csT("Could not reach the server")
         }
     }
 
@@ -1312,7 +1325,7 @@ final class HostModeModel: ObservableObject {
     /// Sends the registered PS4's credentials to the server so remote players can be given them.
     func uploadConsole(hostKey: String, ps4Host: String) {
         guard let store = HostStore.current else {
-            consoleStatus = "Console not shared: open this from the main screen"
+            consoleStatus = csT("Console not shared: open this from the main screen")
             return
         }
         var picked = store.registeredHosts.first(where: { $0.serverMac.count == 6 })
@@ -1324,7 +1337,7 @@ final class HostModeModel: ObservableObject {
             }
         }
         guard let reg = picked else {
-            consoleStatus = "No registered console found. Register your PS4 in CloudStation-4 first."
+            consoleStatus = csT("No registered console found. Register your PS4 in CloudStation-4 first.")
             return
         }
         let game = store.discoveredHosts.first(where: { $0.hostAddr == ps4Host })
@@ -1340,11 +1353,11 @@ final class HostModeModel: ObservableObject {
             "rpKeyType": reg.rpKeyType,
         ]
         let name = reg.serverNickname ?? "PS4"
-        consoleStatus = "Sharing console…"
+        consoleStatus = csT("Sharing console…")
         Task {
             guard let url = URL(string: csServerBase + "/host/console"),
                   let data = try? JSONSerialization.data(withJSONObject: body) else {
-                self.consoleStatus = "Could not share the console"
+                self.consoleStatus = csT("Could not share the console")
                 return
             }
             var req = URLRequest(url: url)
@@ -1358,7 +1371,7 @@ final class HostModeModel: ObservableObject {
                 let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
                 self.consoleStatus = code == 200 ? "Console shared: \(name)" : "Could not share the console (\(code))"
             } catch {
-                self.consoleStatus = "Could not share the console"
+                self.consoleStatus = csT("Could not share the console")
             }
         }
     }
@@ -1389,17 +1402,17 @@ struct HostModeView: View {
 
     private func runWizard() async {
         guard !wizardBusy else { return }
-        if hostKey.isEmpty { wizard = ["✗ No host key yet. Scan the setup QR from the admin app."]; return }
+        if hostKey.isEmpty { wizard = [csT("✗ No host key yet. Scan the setup QR from the admin app.")]; return }
         wizardBusy = true
         defer { wizardBusy = false }
         var lines: [String] = []
-        wizard = ["… Checking the connection to CloudStation"]
+        wizard = [csT("… Checking the connection to CloudStation")]
         guard let cfg = await model.hostConfig(hostKey: hostKey) else {
-            wizard = ["✗ Cannot reach CloudStation. Check this phone's internet and the host key."]
+            wizard = [csT("✗ Cannot reach CloudStation. Check this phone's internet and the host key.")]
             return
         }
-        lines.append("✓ Connected to CloudStation")
-        wizard = lines + ["… Searching for the PS4 on this network"]
+        lines.append(csT("✓ Connected to CloudStation"))
+        wizard = lines + [csT("… Searching for the PS4 on this network")]
         HostStore.current?.setDiscoveryActive(true)
         var found = ""
         for _ in 0..<10 {
@@ -1407,29 +1420,29 @@ struct HostModeView: View {
             try? await Task.sleep(nanoseconds: 1_000_000_000)
         }
         if found.isEmpty {
-            wizard = lines + ["✗ No PS4 found. Turn it on (or rest mode) on the same network as this phone."]
+            wizard = lines + [csT("✗ No PS4 found. Turn it on (or rest mode) on the same network as this phone.")]
             return
         }
         ps4Ip = found
         UserDefaults.standard.set(found, forKey: "cs.ps4Ip")
         await model.reportFind(hostKey: hostKey, ip: found)
-        lines.append("✓ PS4 found at \(found)")
+        lines.append(csT("✓ PS4 found at ") + found)
         if cfg.registered {
-            lines.append("✓ PS4 registered")
-            lines.append("All set. Press Start hosting.")
+            lines.append(csT("✓ PS4 registered"))
+            lines.append(csT("All set. Press Start hosting."))
         } else {
-            lines.append("✗ PS4 not registered yet. In the admin app: Hosts > Register PS4, then type the PIN.")
+            lines.append(csT("✗ PS4 not registered yet. In the admin app: Hosts > Register PS4, then type the PIN."))
         }
         wizard = lines
     }
 
     private func submitPin() {
         if Date().timeIntervalSince1970 < UserDefaults.standard.double(forKey: "cs.lockUntil") {
-            pinError = "Locked. Try again in a few minutes."
+            pinError = csT("Locked. Try again in a few minutes.")
             return
         }
         if !CsKeychain.hasPin {
-            guard pinText.count >= 4 else { pinError = "Use at least 4 digits"; return }
+            guard pinText.count >= 4 else { pinError = csT("Use at least 4 digits"); return }
             CsKeychain.setPin(pinText)
             unlocked = true
         } else if CsKeychain.checkPin(pinText) {
@@ -1437,7 +1450,7 @@ struct HostModeView: View {
             unlocked = true
         } else {
             tries += 1
-            pinError = "Wrong code"
+            pinError = csT("Wrong code")
             if tries >= 5 {
                 tries = 0
                 UserDefaults.standard.set(Date().timeIntervalSince1970 + 300, forKey: "cs.lockUntil")
@@ -1450,8 +1463,8 @@ struct HostModeView: View {
     private var lockView: some View {
         NavigationStack {
             Form {
-                Section(footer: Text(CsKeychain.hasPin ? "Enter the lock code to open Host mode." : "Set a lock code (4 digits or more). You will need it every time you open Host mode.")) {
-                    SecureField(CsKeychain.hasPin ? "Lock code" : "New lock code", text: $pinText)
+                Section(footer: Text(CsKeychain.hasPin ? csT("Enter the lock code to open Host mode.") : csT("Set a lock code (4 digits or more). You will need it every time you open Host mode."))) {
+                    SecureField(CsKeychain.hasPin ? csT("Lock code") : csT("New lock code"), text: $pinText)
                         .keyboardType(.numberPad)
                     Button("OK") { submitPin() }
                 }
@@ -1459,26 +1472,26 @@ struct HostModeView: View {
                     Text(pinError).foregroundColor(.red)
                 }
                 if CsKeychain.hasPin {
-                    Section(footer: Text("This deletes the lock code and the saved host key. Link the host again with the setup QR from the admin app.")) {
-                        Button("Forgot the code? Reset Host mode", role: .destructive) { showResetConfirm = true }
+                    Section(footer: Text(csT("This deletes the lock code and the saved host key. Link the host again with the setup QR from the admin app."))) {
+                        Button(csT("Forgot the code? Reset Host mode"), role: .destructive) { showResetConfirm = true }
                     }
                 }
             }
-            .navigationTitle("Host mode")
-            .alert("Reset Host mode?", isPresented: $showResetConfirm) {
-                Button("Reset", role: .destructive) {
+            .navigationTitle(csT("Host mode"))
+            .alert(csT("Reset Host mode?"), isPresented: $showResetConfirm) {
+                Button(csT("Reset"), role: .destructive) {
                     CsKeychain.resetHostMode()
                     hostKey = ""
                     pinError = ""
                     pinText = ""
                 }
-                Button("Cancel", role: .cancel) {}
+                Button(csT("Cancel"), role: .cancel) {}
             } message: {
-                Text("The lock code and the host key are deleted. You will set a new code and scan the setup QR again.")
+                Text(csT("The lock code and the host key are deleted. You will set a new code and scan the setup QR again."))
             }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Close") { dismiss() }
+                    Button(csT("Close")) { dismiss() }
                 }
             }
         }
@@ -1496,7 +1509,7 @@ struct HostModeView: View {
                         Circle()
                             .fill(model.running ? Color.green : Color.gray)
                             .frame(width: 12, height: 12)
-                        Text(model.status.isEmpty ? (model.running ? "Hosting" : "Not hosting") : model.status)
+                        Text(model.status.isEmpty ? (model.running ? csT("Hosting") : csT("Not hosting")) : model.status)
                             .font(.headline)
                     }
                     if !model.consoleStatus.isEmpty {
@@ -1513,7 +1526,7 @@ struct HostModeView: View {
                             model.start(hostKey: hostKey, ps4Host: ps4Ip)
                         }
                     } label: {
-                        Text(model.running ? "Stop hosting" : "Start hosting")
+                        Text(model.running ? csT("Stop hosting") : csT("Start hosting"))
                             .font(.headline)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 6)
@@ -1523,31 +1536,31 @@ struct HostModeView: View {
                     .disabled(!model.running && (hostKey.isEmpty || ps4Ip.isEmpty))
                     .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
                 } header: {
-                    Text("Status")
+                    Text(csT("Status"))
                 } footer: {
-                    Text("Keep this screen open and the phone plugged in while hosting.")
+                    Text(csT("Keep this screen open and the phone plugged in while hosting."))
                 }
-                Section(header: Text("Setup")) {
-                    SecureField("Host key", text: $hostKey)
+                Section(header: Text(csT("Setup"))) {
+                    SecureField(csT("Host key"), text: $hostKey)
                         .textInputAutocapitalization(.never)
-                    TextField("PS4 IP address", text: $ps4Ip)
+                    TextField(csT("PS4 IP address"), text: $ps4Ip)
                         .keyboardType(.numbersAndPunctuation)
                         .textInputAutocapitalization(.never)
-                    TextField("FTP port (2121)", text: $ftpPort)
+                    TextField(csT("FTP port (2121)"), text: $ftpPort)
                         .keyboardType(.numberPad)
-                    Button(wizardBusy ? "Checking…" : "Check setup") { Task { await runWizard() } }
+                    Button(wizardBusy ? csT("Checking…") : csT("Check setup")) { Task { await runWizard() } }
                         .disabled(wizardBusy)
                     ForEach(wizard, id: \.self) { Text($0).font(.subheadline) }
                 }
-                Section(footer: Text(psnMessage.isEmpty ? "Only the PIN from the PS4 is needed, once. The address and Account ID are remembered." : psnMessage)) {
-                    Button("Register PS4 (PIN only)") { showRegister = true }
+                Section(footer: Text(psnMessage.isEmpty ? csT("Only the PIN from the PS4 is needed, once. The address and Account ID are remembered.") : psnMessage)) {
+                    Button(csT("Register PS4 (PIN only)")) { showRegister = true }
                         .disabled(ps4Ip.isEmpty)
-                    Button("Link PSN account (games list)") {
+                    Button(csT("Link PSN account (games list)")) {
                         let saved = SecureStore.shared.npsso
                         if saved.isEmpty {
                             showPsnLogin = true
                         } else {
-                            psnMessage = "Linking…"
+                            psnMessage = csT("Linking…")
                             Task {
                                 let r = await model.linkPsn(hostKey: hostKey, npsso: saved)
                                 psnMessage = r
@@ -1556,7 +1569,7 @@ struct HostModeView: View {
                         }
                     }
                     .disabled(hostKey.isEmpty)
-                    Button(scanBusy ? "Reading games…" : "Scan games from PS4") {
+                    Button(scanBusy ? csT("Reading games…") : csT("Scan games from PS4")) {
                         scanBusy = true
                         UserDefaults.standard.set(ftpPort, forKey: "cs.ftpPort")
                         scanMessage = ""
@@ -1574,7 +1587,7 @@ struct HostModeView: View {
             .scrollContentBackground(.hidden)
             .background(Color(red: 0.027, green: 0.043, blue: 0.078).ignoresSafeArea())
             .preferredColorScheme(.dark)
-            .navigationTitle("Host mode")
+            .navigationTitle(csT("Host mode"))
             .task {
                 // The admin app can send a PIN: pick it up and register the PS4 here.
                 while !Task.isCancelled {
@@ -1582,7 +1595,7 @@ struct HostModeView: View {
                     guard unlocked, !showJobRegister, !hostKey.isEmpty else { continue }
                     if let job = await model.registerJob(hostKey: hostKey) {
                         if ps4Ip.isEmpty {
-                            await model.reportRegistration(hostKey: hostKey, ok: false, message: "The host phone does not know the PS4 address yet")
+                            await model.reportRegistration(hostKey: hostKey, ok: false, message: csT("The host phone does not know the PS4 address yet"))
                         } else {
                             jobPin = job.pin
                             jobAccount = job.account
@@ -1629,7 +1642,7 @@ struct HostModeView: View {
                 if let url = PyluxLoginService.shared.buildOAuthURL() {
                     LoginWebViewContainer(url: url) { npsso in
                         showPsnLogin = false
-                        psnMessage = "Linking…"
+                        psnMessage = csT("Linking…")
                         Task { psnMessage = await model.linkPsn(hostKey: hostKey, npsso: npsso) }
                     }
                 }
@@ -1668,7 +1681,7 @@ struct HostModeView: View {
             }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Close") { dismiss() }
+                    Button(csT("Close")) { dismiss() }
                 }
             }
         }
@@ -1749,9 +1762,9 @@ struct GamesView: View {
         let s: String
         switch info.ps4 {
         case "ready": s = "PS4 is on"
-        case "standby": s = "PS4 is in rest mode"
-        case "offline": s = "PS4 not reachable"
-        default: s = "PS4 status unknown"
+        case "standby": s = csT("PS4 is in rest mode")
+        case "offline": s = csT("PS4 not reachable")
+        default: s = csT("PS4 status unknown")
         }
         return info.runningName.isEmpty ? s : "\(s)  •  Playing: \(info.runningName)"
     }
@@ -1762,8 +1775,8 @@ struct GamesView: View {
                 Text(stateText).font(.footnote).foregroundColor(.gray)
                 if info.games.isEmpty {
                     Text(loaded
-                         ? (info.ps4 == "offline" ? "The PS4 host is offline right now" : "No games yet.\nThe owner has to link a PSN account on the host phone.")
-                         : "Loading…")
+                         ? (info.ps4 == "offline" ? csT("The PS4 host is offline right now") : csT("No games yet.\nThe owner has to link a PSN account on the host phone."))
+                         : csT("Loading…"))
                         .foregroundColor(.white.opacity(0.7))
                         .multilineTextAlignment(.center)
                         .frame(maxWidth: .infinity)
@@ -1827,9 +1840,9 @@ struct GameDetailView: View {
 
     private var note: String {
         let same = !info.runningId.isEmpty && (info.runningId.components(separatedBy: "_").first ?? "") == game.cusa
-        if same { return "This game is open on the PS4 now. You will join it." }
+        if same { return csT("This game is open on the PS4 now. You will join it.") }
         if !info.runningName.isEmpty { return "Another game is open now: \(info.runningName). You will join it; pick this one from the PS4 home." }
-        return "The PS4 home opens, then pick this game."
+        return csT("The PS4 home opens, then pick this game.")
     }
 
     var body: some View {
@@ -1862,7 +1875,7 @@ struct GameDetailView: View {
                     dismiss()
                     Task { await gate.startRemote() }
                 } label: {
-                    Label("Play", systemImage: "play.fill")
+                    Label(csT("Play"), systemImage: "play.fill")
                         .font(.headline)
                         .foregroundColor(.white)
                         .frame(width: 220, height: 54)
@@ -1870,7 +1883,7 @@ struct GameDetailView: View {
                         .cornerRadius(27)
                 }
                 .disabled(gate.remoteActive)
-                Button("Back") { dismiss() }.foregroundColor(.gray)
+                Button(csT("Back")) { dismiss() }.foregroundColor(.gray)
                 Spacer()
             }
             .padding(.horizontal, 20)
@@ -2163,7 +2176,7 @@ func csScanGames(host: String, port: Int = 2121) -> (games: [CsScanGame], error:
         }
         if !games.isEmpty { break }
     }
-    return games.isEmpty ? ([], "No games found in the PS4 folders") : (games, "")
+    return games.isEmpty ? ([], csT("No games found in the PS4 folders")) : (games, "")
 }
 
 extension HostModeModel {
@@ -2183,7 +2196,7 @@ extension HostModeModel {
         var games: [CsScanGame] = []
         var error = ""
         if ip.isEmpty {
-            error = "The host phone does not know the PS4 address yet"
+            error = csT("The host phone does not know the PS4 address yet")
         } else {
             let r = await Task.detached(priority: .utility) { csScanGames(host: ip, port: port) }.value
             games = r.games
@@ -2200,6 +2213,137 @@ extension HostModeModel {
             req.httpBody = data
             _ = try? await URLSession.shared.data(for: req)
         }
-        return error.isEmpty ? "\(games.count) games sent to CloudStation" : error
+        return error.isEmpty ? "\(games.count) " + csT("games sent to CloudStation") : error
+    }
+}
+
+// MARK: - Language (Arabic is the default for CloudStation screens; "EN" in the login screen switches)
+
+private let csAr: [String: String] = [
+    "No connection": "لا يوجد اتصال",
+    "Looking for a free host…": "نبحث عن هوست متاح…",
+    "No host available right now": "لا يوجد هوست متاح الآن",
+    "The host has no console registered yet": "لم يتم تسجيل أي PS4 على الهوست بعد",
+    "Could not open the local ports": "تعذّر فتح المنافذ المحلية",
+    "Starting the game…": "جاري تشغيل اللعبة…",
+    "Connected, but the console could not be added to the list": "تم الاتصال لكن تعذّرت إضافة الجهاز للقائمة",
+    "Your access was suspended": "تم إيقاف دخولك",
+    "Access removed": "تمت إزالة الدخول",
+    "Access Code": "كود الدخول",
+    "Enter": "دخول",
+    "Host mode": "وضع الهوست",
+    "Stopped": "متوقف",
+    "Connecting to server…": "جاري الاتصال بالسيرفر…",
+    "Online, waiting for a player": "متصل، ننتظر لاعباً",
+    "PlayStation": "بلايستيشن",
+    "Starting…": "جاري البدء…",
+    "Stop remote": "إيقاف",
+    "Could not reach the server": "تعذّر الوصول للسيرفر",
+    "Console not shared: open this from the main screen": "لم تتم مشاركة الجهاز: افتح هذا من الشاشة الرئيسية",
+    "No registered console found. Register your PS4 in CloudStation-4 first.": "لا يوجد PS4 مسجّل. سجّل الـPS4 في CloudStation-4 أولاً.",
+    "Sharing console…": "جاري مشاركة الجهاز…",
+    "Could not share the console": "تعذّرت مشاركة الجهاز",
+    "✗ No host key yet. Scan the setup QR from the admin app.": "✗ لا يوجد مفتاح هوست. امسح كود QR من تطبيق الأدمن.",
+    "… Checking the connection to CloudStation": "… فحص الاتصال بـCloudStation",
+    "✗ Cannot reach CloudStation. Check this phone's internet and the host key.": "✗ تعذّر الوصول لـCloudStation. تأكد من إنترنت هذا التلفون ومن مفتاح الهوست.",
+    "✓ Connected to CloudStation": "✓ متصل بـCloudStation",
+    "… Searching for the PS4 on this network": "… البحث عن الـPS4 على هذه الشبكة",
+    "✗ No PS4 found. Turn it on (or rest mode) on the same network as this phone.": "✗ لم نجد PS4. شغّله (أو وضع الراحة) على نفس شبكة هذا التلفون.",
+    "✓ PS4 registered": "✓ الـPS4 مسجّل",
+    "All set. Press Start hosting.": "كل شيء جاهز. اضغط بدء الاستضافة.",
+    "✗ PS4 not registered yet. In the admin app: Hosts > Register PS4, then type the PIN.": "✗ الـPS4 غير مسجّل بعد. في تطبيق الأدمن: الهوستات ← تسجيل الـPS4 ثم اكتب الـPIN.",
+    "Locked. Try again in a few minutes.": "مقفل. حاول بعد دقائق.",
+    "Use at least 4 digits": "استخدم 4 أرقام على الأقل",
+    "Wrong code": "الرمز خاطئ",
+    "Enter the lock code to open Host mode.": "اكتب رمز القفل لفتح وضع الهوست.",
+    "Set a lock code (4 digits or more). You will need it every time you open Host mode.": "حدّد رمز قفل (4 أرقام أو أكثر). ستحتاجه كل مرة تفتح فيها وضع الهوست.",
+    "Lock code": "رمز القفل",
+    "New lock code": "رمز قفل جديد",
+    "This deletes the lock code and the saved host key. Link the host again with the setup QR from the admin app.": "سيتم حذف رمز القفل ومفتاح الهوست المحفوظ. اربط الهوست من جديد بكود QR من تطبيق الأدمن.",
+    "Forgot the code? Reset Host mode": "نسيت الرمز؟ إعادة ضبط وضع الهوست",
+    "Reset Host mode?": "إعادة ضبط وضع الهوست؟",
+    "Reset": "إعادة ضبط",
+    "Cancel": "إلغاء",
+    "The lock code and the host key are deleted. You will set a new code and scan the setup QR again.": "تم حذف رمز القفل ومفتاح الهوست. ستحدد رمزاً جديداً وتمسح كود QR من جديد.",
+    "Close": "إغلاق",
+    "Hosting": "يستضيف",
+    "Not hosting": "لا يستضيف",
+    "Stop hosting": "إيقاف الاستضافة",
+    "Start hosting": "بدء الاستضافة",
+    "Status": "الحالة",
+    "Keep this screen open and the phone plugged in while hosting.": "اترك هذه الشاشة مفتوحة والتلفون موصولاً بالشاحن أثناء الاستضافة.",
+    "Setup": "الإعداد",
+    "Host key": "مفتاح الهوست",
+    "PS4 IP address": "عنوان الـPS4 (IP)",
+    "FTP port (2121)": "منفذ FTP (2121)",
+    "Checking…": "جاري الفحص…",
+    "Check setup": "فحص الإعداد",
+    "Only the PIN from the PS4 is needed, once. The address and Account ID are remembered.": "تحتاج فقط PIN من الـPS4 مرة واحدة. العنوان وAccount ID يُحفظان.",
+    "Register PS4 (PIN only)": "تسجيل الـPS4 (PIN فقط)",
+    "Link PSN account (games list)": "ربط حساب PSN (قائمة الألعاب)",
+    "Linking…": "جاري الربط…",
+    "Reading games…": "جاري قراءة الألعاب…",
+    "Scan games from PS4": "قراءة الألعاب من الـPS4",
+    "The host phone does not know the PS4 address yet": "تلفون الهوست لا يعرف عنوان الـPS4 بعد",
+    "PS4 is in rest mode": "الـPS4 في وضع الراحة",
+    "PS4 not reachable": "لا يمكن الوصول للـPS4",
+    "PS4 status unknown": "حالة الـPS4 غير معروفة",
+    "The PS4 host is offline right now": "هوست الـPS4 غير متصل الآن",
+    "No games yet.\nThe owner has to link a PSN account on the host phone.": "لا توجد ألعاب بعد.\nعلى المالك إضافة الألعاب من تطبيق الأدمن.",
+    "Loading…": "جاري التحميل…",
+    "This game is open on the PS4 now. You will join it.": "هذه اللعبة مفتوحة على الـPS4 الآن. ستنضم إليها.",
+    "The PS4 home opens, then pick this game.": "تفتح الشاشة الرئيسية للـPS4 ثم اختر هذه اللعبة.",
+    "Play": "العب",
+    "Back": "رجوع",
+    "No games found in the PS4 folders": "لم نجد ألعاباً في مجلدات الـPS4",
+    "Guide": "الدليل",
+    "✓ PS4 found at ": "✓ تم العثور على الـPS4 على ",
+    "games sent to CloudStation": "لعبة أُرسلت إلى CloudStation",
+]
+
+var csArabic: Bool { (UserDefaults.standard.string(forKey: "cs.lang") ?? "ar") == "ar" }
+
+func csT(_ s: String) -> String { csArabic ? (csAr[s] ?? s) : s }
+
+
+// MARK: - Player guide
+
+struct CsGuideView: View {
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage("cs.lang") private var lang = "ar"
+
+    private var steps: [(String, String)] {
+        lang == "ar" ? [
+            ("١. احصل على كود الدخول", "اطلب من المالك كود الدخول (أو رابط). الكود يعمل لمدة محددة."),
+            ("٢. اكتب الكود", "افتح التطبيق، اكتب الكود في الخانة ثم اضغط «دخول»."),
+            ("٣. انتظر الهوست", "التطبيق يبحث عن هوست متاح. إذا كان مشغولاً ستدخل في الطابور وسترى دورك."),
+            ("٤. اختر اللعبة", "افتح قائمة الألعاب (أيقونة الذراعين) واضغط على اللعبة ثم «العب»."),
+            ("٥. البث", "ستبدأ شاشة الـPS4 بالظهور. استخدم ذراع بلوتوث أو أزرار الشاشة."),
+            ("٦. مشاكل شائعة", "«لا يوجد اتصال»: تأكد من إنترنتك. «الهوست غير متصل»: المالك لم يشغّل وضع الهوست. «خطأ 0x00000002»: الـPS4 لم يردّ، أخبر المالك."),
+        ] : [
+            ("1. Get an access code", "Ask the owner for an access code (or link). It works for a limited time."),
+            ("2. Enter the code", "Open the app, type the code and tap Enter."),
+            ("3. Wait for the host", "The app looks for a free host. If busy you join the queue and see your turn."),
+            ("4. Pick a game", "Open the games list (two-controllers icon), tap a game, then Play."),
+            ("5. Stream", "The PS4 screen appears. Use a Bluetooth controller or on-screen buttons."),
+            ("6. Common problems", "No connection: check your internet. Host offline: the owner has not started Host mode. Error 0x00000002: the PS4 did not answer, tell the owner."),
+        ]
+    }
+
+    var body: some View {
+        NavigationView {
+            List {
+                ForEach(0..<steps.count, id: \.self) { i in
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(steps[i].0).font(.headline)
+                        Text(steps[i].1).font(.subheadline).foregroundColor(.secondary)
+                    }.padding(.vertical, 4)
+                }
+            }
+            .navigationTitle(lang == "ar" ? "دليل الاستخدام" : "Guide")
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(csT("Close")) { dismiss() } } }
+        }
+        .environment(\.layoutDirection, lang == "ar" ? .rightToLeft : .leftToRight)
+        .preferredColorScheme(.dark)
     }
 }
