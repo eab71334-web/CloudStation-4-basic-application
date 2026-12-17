@@ -1835,6 +1835,12 @@ jobs:
                   styleInput(ipInput)
                   ipInput.setText(prefs.getString("ps4Ip", ""))
                   setupCard.addView(ipInput, gap(ipInput, 10))
+                  val portInput = EditText(this)
+                  portInput.hint = "FTP port (2121)"
+                  portInput.setText(prefs.getString("ftpPort", "2121"))
+                  portInput.inputType = android.text.InputType.TYPE_CLASS_NUMBER
+                  styleInput(portInput)
+                  setupCard.addView(portInput, gap(portInput, 10))
 
                   statusView = TextView(this)
                   statusView.setTextColor(Color.WHITE)
@@ -1884,7 +1890,7 @@ jobs:
                   val scanButton = Button(this)
                   scanButton.text = "Scan games from PS4"
                   styleButton(scanButton, false)
-                  scanButton.setOnClickListener { scanGames(keyInput.text.toString().trim(), ipInput.text.toString().trim()) }
+                  scanButton.setOnClickListener { scanGames(keyInput.text.toString().trim(), ipInput.text.toString().trim(), portInput.text.toString().trim().toIntOrNull() ?: 2121) }
                   actionsCard.addView(scanButton, gap(scanButton, 10))
 
                   button = Button(this)
@@ -2015,7 +2021,7 @@ jobs:
                                       c.readTimeout = 30000
                                       c.setRequestProperty("x-host-key", key)
                                       if (c.responseCode == 200 && org.json.JSONObject(c.inputStream.bufferedReader().readText()).optBoolean("scan", false)) {
-                                          runOnUiThread { scanGames(key, ipInput.text.toString().trim()) }
+                                          runOnUiThread { scanGames(key, ipInput.text.toString().trim(), portInput.text.toString().trim().toIntOrNull() ?: 2121) }
                                       }
                                       c.disconnect()
                                   } catch (e: Exception) {
@@ -2181,8 +2187,9 @@ jobs:
               }
 
               /** Reads the games installed on the PS4 (FTP) and sends them to CloudStation. */
-              private fun scanGames(key: String, ip: String) {
+              private fun scanGames(key: String, ip: String, port: Int) {
                   if (scanning) return
+                  getSharedPreferences("cloudstation_host", MODE_PRIVATE).edit().putString("ftpPort", port.toString()).apply()
                   if (key.isEmpty() || ip.isEmpty()) {
                       Toast.makeText(this, "The host key and the PS4 address are needed first", Toast.LENGTH_SHORT).show()
                       if (key.isNotEmpty()) reportScan(key, emptyList(), "The host phone does not know the PS4 address yet")
@@ -2192,7 +2199,7 @@ jobs:
                   Toast.makeText(this, "Reading games from the PS4...", Toast.LENGTH_SHORT).show()
                   Thread {
                       try {
-                          val r = PsGameScan.scan(ip, 2121)
+                          val r = PsGameScan.scan(ip, port)
                           reportScan(key, r.first, r.second)
                           val msg = if (r.second.isEmpty()) r.first.size.toString() + " games sent to CloudStation" else r.second
                           runOnUiThread { Toast.makeText(this, msg, Toast.LENGTH_LONG).show() }

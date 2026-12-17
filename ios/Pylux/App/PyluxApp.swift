@@ -968,15 +968,32 @@ enum CsKeychain {
 
     static var hasPin: Bool { return Self.get("lockHash") != nil }
 
+    /// Arabic-Indic and Persian digits become 0-9, and spaces are dropped, so the same code always matches.
+    static func normalized(_ pin: String) -> String {
+        let from = Array("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹")
+        let to = Array("01234567890123456789")
+        return String(pin.trimmingCharacters(in: .whitespacesAndNewlines).map { c in
+            if let i = from.firstIndex(of: c) { return to[i] }
+            return c
+        })
+    }
+
     static func setPin(_ pin: String) {
         let salt = UUID().uuidString
         set("lockSalt", salt)
-        set("lockHash", digest(pin, salt))
+        set("lockHash", digest(normalized(pin), salt))
     }
 
     static func checkPin(_ pin: String) -> Bool {
         guard let salt = get("lockSalt"), let want = get("lockHash") else { return false }
-        return digest(pin, salt) == want
+        // the raw text is tried too, for a code that was saved before digits were normalized
+        return digest(normalized(pin), salt) == want || digest(pin, salt) == want
+    }
+
+    /// Forgot the lock code: wipes the lock code AND the saved host key / Account ID, so nobody gets the secrets.
+    static func resetHostMode() {
+        for k in ["lockSalt", "lockHash", "hostKey", "accountId"] { set(k, "") }
+        UserDefaults.standard.removeObject(forKey: "cs.lockUntil")
     }
 }
 
@@ -1354,6 +1371,8 @@ struct HostModeView: View {
     @State private var wizardBusy = false
     @State private var scanMessage = ""
     @State private var scanBusy = false
+    @State private var showResetConfirm = false
+    @State private var ftpPort = UserDefaults.standard.string(forKey: "cs.ftpPort") ?? "2121"
     @ObservedObject private var model = HostModeModel.shared
     @State private var hostKey = CsKeychain.migrated("hostKey", legacy: "cs.hostKey")
     @State private var ps4Ip = UserDefaults.standard.string(forKey: "cs.ps4Ip") ?? ""
@@ -1439,8 +1458,24 @@ struct HostModeView: View {
                 if !pinError.isEmpty {
                     Text(pinError).foregroundColor(.red)
                 }
+                if CsKeychain.hasPin {
+                    Section(footer: Text("This deletes the lock code and the saved host key. Link the host again with the setup QR from the admin app.")) {
+                        Button("Forgot the code? Reset Host mode", role: .destructive) { showResetConfirm = true }
+                    }
+                }
             }
             .navigationTitle("Host mode")
+            .alert("Reset Host mode?", isPresented: $showResetConfirm) {
+                Button("Reset", role: .destructive) {
+                    CsKeychain.resetHostMode()
+                    hostKey = ""
+                    pinError = ""
+                    pinText = ""
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("The lock code and the host key are deleted. You will set a new code and scan the setup QR again.")
+            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Close") { dismiss() }
@@ -1498,6 +1533,8 @@ struct HostModeView: View {
                     TextField("PS4 IP address", text: $ps4Ip)
                         .keyboardType(.numbersAndPunctuation)
                         .textInputAutocapitalization(.never)
+                    TextField("FTP port (2121)", text: $ftpPort)
+                        .keyboardType(.numberPad)
                     Button(wizardBusy ? "Checking…" : "Check setup") { Task { await runWizard() } }
                         .disabled(wizardBusy)
                     ForEach(wizard, id: \.self) { Text($0).font(.subheadline) }
@@ -1521,9 +1558,10 @@ struct HostModeView: View {
                     .disabled(hostKey.isEmpty)
                     Button(scanBusy ? "Reading games…" : "Scan games from PS4") {
                         scanBusy = true
+                        UserDefaults.standard.set(ftpPort, forKey: "cs.ftpPort")
                         scanMessage = ""
                         Task {
-                            scanMessage = await model.runScan(hostKey: hostKey, ip: ps4Ip)
+                            scanMessage = await model.runScan(hostKey: hostKey, ip: ps4Ip, port: Int(ftpPort) ?? 2121)
                             scanBusy = false
                         }
                     }
@@ -1553,7 +1591,7 @@ struct HostModeView: View {
                     }
                     if !scanBusy, await model.scanJob(hostKey: hostKey) {
                         scanBusy = true
-                        scanMessage = await model.runScan(hostKey: hostKey, ip: ps4Ip)
+                        scanMessage = await model.runScan(hostKey: hostKey, ip: ps4Ip, port: Int(ftpPort) ?? 2121)
                         scanBusy = false
                     }
                     if await model.findJob(hostKey: hostKey) {
@@ -2141,13 +2179,13 @@ extension HostModeModel {
     }
 
     /// Reads the games from the PS4, sends them to CloudStation and returns a short message for the screen.
-    func runScan(hostKey: String, ip: String) async -> String {
+    func runScan(hostKey: String, ip: String, port: Int = 2121) async -> String {
         var games: [CsScanGame] = []
         var error = ""
         if ip.isEmpty {
             error = "The host phone does not know the PS4 address yet"
         } else {
-            let r = await Task.detached(priority: .utility) { csScanGames(host: ip) }.value
+            let r = await Task.detached(priority: .utility) { csScanGames(host: ip, port: port) }.value
             games = r.games
             error = r.error
         }
