@@ -1352,6 +1352,8 @@ struct HostModeView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var wizard: [String] = []
     @State private var wizardBusy = false
+    @State private var scanMessage = ""
+    @State private var scanBusy = false
     @ObservedObject private var model = HostModeModel.shared
     @State private var hostKey = CsKeychain.migrated("hostKey", legacy: "cs.hostKey")
     @State private var ps4Ip = UserDefaults.standard.string(forKey: "cs.ps4Ip") ?? ""
@@ -1517,6 +1519,18 @@ struct HostModeView: View {
                         }
                     }
                     .disabled(hostKey.isEmpty)
+                    Button(scanBusy ? "Reading games…" : "Scan games from PS4") {
+                        scanBusy = true
+                        scanMessage = ""
+                        Task {
+                            scanMessage = await model.runScan(hostKey: hostKey, ip: ps4Ip)
+                            scanBusy = false
+                        }
+                    }
+                    .disabled(scanBusy || hostKey.isEmpty || ps4Ip.isEmpty)
+                    if !scanMessage.isEmpty {
+                        Text(scanMessage).font(.footnote).foregroundColor(.secondary)
+                    }
                 }
             }
             .scrollContentBackground(.hidden)
@@ -1536,6 +1550,11 @@ struct HostModeView: View {
                             jobAccount = job.account
                             showJobRegister = true
                         }
+                    }
+                    if !scanBusy, await model.scanJob(hostKey: hostKey) {
+                        scanBusy = true
+                        scanMessage = await model.runScan(hostKey: hostKey, ip: ps4Ip)
+                        scanBusy = false
                     }
                     if await model.findJob(hostKey: hostKey) {
                         HostStore.current?.setDiscoveryActive(true)
@@ -1876,5 +1895,273 @@ struct PS4Banner: View {
             .padding(.horizontal, 12)
             .padding(.top, 62)
         }
+    }
+}
+
+// MARK: - Games scan (reads the installed games from a jailbroken PS4 over FTP, port 2121)
+
+struct CsScanGame {
+    let titleId: String
+    let name: String
+    let icon: String
+}
+
+final class CsMiniFtp {
+    private let host: String
+    private let port: Int
+    private var input: InputStream?
+    private var output: OutputStream?
+    private var pending = Data()
+
+    init(host: String, port: Int) {
+        self.host = host
+        self.port = port
+    }
+
+    /// iOS has no Stream.getStreamsToHost, so the pair comes from Core Foundation.
+    private func openPair(_ h: String, _ p: Int) -> (InputStream, OutputStream)? {
+        var r: Unmanaged<CFReadStream>?
+        var w: Unmanaged<CFWriteStream>?
+        CFStreamCreatePairWithSocketToHost(nil, h as CFString, UInt32(p), &r, &w)
+        guard let rs = r?.takeRetainedValue(), let ws = w?.takeRetainedValue() else { return nil }
+        return (rs as InputStream, ws as OutputStream)
+    }
+
+    private func waitOpen(_ s: Stream, _ seconds: Double) -> Bool {
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end {
+            switch s.streamStatus {
+            case .open, .reading, .writing: return true
+            case .error, .closed, .atEnd: return false
+            default: Thread.sleep(forTimeInterval: 0.02)
+            }
+        }
+        return false
+    }
+
+    /// Some bytes, an empty Data at the end of the stream, or nil on timeout.
+    private func readSome(_ s: InputStream, _ seconds: Double) -> Data? {
+        let end = Date().addingTimeInterval(seconds)
+        var buf = [UInt8](repeating: 0, count: 16384)
+        while Date() < end {
+            if s.hasBytesAvailable {
+                let n = s.read(&buf, maxLength: buf.count)
+                if n > 0 { return Data(buf[0..<n]) }
+                return Data()
+            }
+            if s.streamStatus == .atEnd || s.streamStatus == .closed || s.streamStatus == .error { return Data() }
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+        return nil
+    }
+
+    private func readLine(_ seconds: Double = 15) -> String? {
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end {
+            if let r = pending.firstIndex(of: 10) {
+                let line = pending[pending.startIndex..<r]
+                pending = Data(pending[(r + 1)...])
+                return String(decoding: line, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            guard let inp = input, let d = readSome(inp, 0.5) else { continue }
+            if d.isEmpty { return nil }
+            pending.append(d)
+        }
+        return nil
+    }
+
+    private func reply() -> (code: Int, text: String) {
+        guard var line = readLine() else { return (0, "") }
+        let code = Int(line.prefix(3)) ?? 0
+        if line.count > 3, line[line.index(line.startIndex, offsetBy: 3)] == "-" {
+            while let l = readLine() {
+                line = l
+                if l.hasPrefix("\(code) ") { break }
+            }
+        }
+        return (code, line)
+    }
+
+    @discardableResult
+    private func cmd(_ c: String) -> (code: Int, text: String) {
+        let bytes = Array((c + "\r\n").utf8)
+        _ = output?.write(bytes, maxLength: bytes.count)
+        return reply()
+    }
+
+    func connect() -> Bool {
+        guard let (ii, oo) = openPair(host, port) else { return false }
+        input = ii
+        output = oo
+        ii.open()
+        oo.open()
+        guard waitOpen(ii, 6), waitOpen(oo, 6) else { close(); return false }
+        _ = reply()
+        let u = cmd("USER anonymous")
+        if u.code == 331 { cmd("PASS cloudstation") }
+        cmd("TYPE I")
+        return true
+    }
+
+    private func pasv() -> (InputStream, OutputStream)? {
+        let r = cmd("PASV")
+        guard r.code == 227,
+              let open = r.text.firstIndex(of: "("), let close = r.text.firstIndex(of: ")") else { return nil }
+        let parts = r.text[r.text.index(after: open)..<close].split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+        guard parts.count == 6 else { return nil }
+        guard let (ii, oo) = openPair(host, parts[4] * 256 + parts[5]) else { return nil }
+        ii.open()
+        oo.open()
+        guard waitOpen(ii, 6) else { ii.close(); oo.close(); return nil }
+        return (ii, oo)
+    }
+
+    private func readAll(_ s: InputStream, max: Int, seconds: Double) -> Data? {
+        var out = Data()
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end {
+            guard let d = readSome(s, 1) else { continue }
+            if d.isEmpty { return out }
+            out.append(d)
+            if out.count > max { return nil }
+        }
+        return nil
+    }
+
+    func list(_ path: String) -> [String] {
+        guard let (di, d_o) = pasv() else { return [] }
+        let r = cmd("LIST \(path)")
+        if r.code >= 400 || r.code == 0 { di.close(); d_o.close(); return [] }
+        let data = readAll(di, max: 2_000_000, seconds: 20) ?? Data()
+        di.close()
+        d_o.close()
+        if r.code == 150 || r.code == 125 { _ = reply() }
+        return String(decoding: data, as: UTF8.self).split(separator: "\n").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+    }
+
+    func get(_ path: String, max: Int) -> Data? {
+        guard let (di, d_o) = pasv() else { return nil }
+        let r = cmd("RETR \(path)")
+        if r.code >= 400 || r.code == 0 { di.close(); d_o.close(); return nil }
+        let data = readAll(di, max: max, seconds: 20)
+        di.close()
+        d_o.close()
+        if r.code == 150 || r.code == 125 { _ = reply() }
+        return data
+    }
+
+    func close() {
+        if input != nil { cmd("QUIT") }
+        input?.close()
+        output?.close()
+        input = nil
+        output = nil
+    }
+}
+
+private func csParseSfo(_ b: Data) -> [String: String] {
+    let bytes = [UInt8](b)
+    var result: [String: String] = [:]
+    func u16(_ o: Int) -> Int { o + 2 <= bytes.count ? Int(bytes[o]) | Int(bytes[o + 1]) << 8 : 0 }
+    func u32(_ o: Int) -> Int { o + 4 <= bytes.count ? Int(bytes[o]) | Int(bytes[o + 1]) << 8 | Int(bytes[o + 2]) << 16 | Int(bytes[o + 3]) << 24 : 0 }
+    guard bytes.count >= 20, u32(0) == 0x46535000 else { return result }
+    let keyOff = u32(8), dataOff = u32(12), n = u32(16)
+    for i in 0..<min(n, 200) {
+        let e = 20 + i * 16
+        if e + 16 > bytes.count { break }
+        let ks = keyOff + u16(e), fmt = u16(e + 2), len = u32(e + 4), dOff = u32(e + 12)
+        guard ks < bytes.count else { continue }
+        var ke = ks
+        while ke < bytes.count && bytes[ke] != 0 { ke += 1 }
+        let key = String(decoding: bytes[ks..<ke], as: UTF8.self)
+        if fmt == 0x0204 || fmt == 0x0004 {
+            let st = dataOff + dOff
+            if st >= 0 && len >= 0 && st + len <= bytes.count {
+                var en = st
+                while en < st + len && bytes[en] != 0 { en += 1 }
+                result[key] = String(decoding: bytes[st..<en], as: UTF8.self)
+            }
+        }
+    }
+    return result
+}
+
+private func csSmallIcon(_ png: Data) -> String {
+    guard let img = UIImage(data: png) else { return "" }
+    let size = CGSize(width: 256, height: 256)
+    let fmt = UIGraphicsImageRendererFormat()
+    fmt.scale = 1
+    let jpg = UIGraphicsImageRenderer(size: size, format: fmt).jpegData(withCompressionQuality: 0.75) { _ in
+        img.draw(in: CGRect(origin: .zero, size: size))
+    }
+    return jpg.base64EncodedString()
+}
+
+/// Blocking: call from a background task. Returns the games found and an error text (empty when it worked).
+func csScanGames(host: String, port: Int = 2121) -> (games: [CsScanGame], error: String) {
+    let ftp = CsMiniFtp(host: host, port: port)
+    guard ftp.connect() else {
+        return ([], "Cannot connect to the PS4 FTP (port \(port)). Start the FTP server on the PS4 first.")
+    }
+    defer { ftp.close() }
+    let isId: (String) -> Bool = { s in
+        s.count == 9 && s.hasPrefix("CUSA") && s.dropFirst(4).allSatisfy { $0.isNumber }
+    }
+    var games: [CsScanGame] = []
+    for root in ["/user/appmeta", "/system_data/priv/appmeta", "/user/app"] {
+        let ids = Array(Set(ftp.list(root).compactMap { $0.split(whereSeparator: { $0 == " " || $0 == "\t" }).last.map(String.init) }.filter(isId))).sorted()
+        if ids.isEmpty { continue }
+        for id in ids.prefix(100) {
+            var props: [String: String] = [:]
+            var icon = ""
+            for dir in ["\(root)/\(id)", "\(root)/\(id)/sce_sys"] {
+                if props.isEmpty, let b = ftp.get("\(dir)/param.sfo", max: 200_000) { props = csParseSfo(b) }
+                if icon.isEmpty, let b = ftp.get("\(dir)/icon0.png", max: 3_000_000) { icon = csSmallIcon(b) }
+                if !props.isEmpty && !icon.isEmpty { break }
+            }
+            let cat = props["CATEGORY"] ?? ""
+            if !cat.isEmpty && !cat.hasPrefix("gd") { continue }
+            games.append(CsScanGame(titleId: id, name: props["TITLE"] ?? id, icon: icon))
+        }
+        if !games.isEmpty { break }
+    }
+    return games.isEmpty ? ([], "No games found in the PS4 folders") : (games, "")
+}
+
+extension HostModeModel {
+    func scanJob(hostKey: String) async -> Bool {
+        guard let url = URL(string: csServerBase + "/host/scan-job") else { return false }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 30
+        req.setValue(hostKey, forHTTPHeaderField: "x-host-key")
+        guard let (body, resp) = try? await URLSession.shared.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              let obj = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] else { return false }
+        return obj["scan"] as? Bool ?? false
+    }
+
+    /// Reads the games from the PS4, sends them to CloudStation and returns a short message for the screen.
+    func runScan(hostKey: String, ip: String) async -> String {
+        var games: [CsScanGame] = []
+        var error = ""
+        if ip.isEmpty {
+            error = "The host phone does not know the PS4 address yet"
+        } else {
+            let r = await Task.detached(priority: .utility) { csScanGames(host: ip) }.value
+            games = r.games
+            error = r.error
+        }
+        let list: [[String: String]] = games.map { ["titleId": $0.titleId, "name": $0.name, "icon": $0.icon] }
+        if let url = URL(string: csServerBase + "/host/scan-result"),
+           let data = try? JSONSerialization.data(withJSONObject: ["games": list, "error": error] as [String: Any]) {
+            var req = URLRequest(url: url)
+            req.httpMethod = "POST"
+            req.timeoutInterval = 60
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.setValue(hostKey, forHTTPHeaderField: "x-host-key")
+            req.httpBody = data
+            _ = try? await URLSession.shared.data(for: req)
+        }
+        return error.isEmpty ? "\(games.count) games sent to CloudStation" : error
     }
 }

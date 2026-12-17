@@ -1559,6 +1559,185 @@ jobs:
           import android.widget.LinearLayout
           import android.widget.TextView
 
+          /** Reads the installed games from a jailbroken PS4 that runs an FTP server (port 2121). */
+          object PsGameScan {
+              class Game(val titleId: String, val name: String, val icon: String)
+
+              private class Ftp(val host: String, val port: Int) {
+                  private val sock = java.net.Socket()
+                  private lateinit var rd: java.io.BufferedReader
+                  private lateinit var wr: java.io.OutputStream
+
+                  fun open() {
+                      sock.connect(java.net.InetSocketAddress(host, port), 6000)
+                      sock.soTimeout = 15000
+                      rd = java.io.BufferedReader(java.io.InputStreamReader(sock.getInputStream(), Charsets.ISO_8859_1))
+                      wr = sock.getOutputStream()
+                      reply()
+                      val u = cmd("USER anonymous")
+                      if (u.first == 331) cmd("PASS cloudstation")
+                      cmd("TYPE I")
+                  }
+
+                  fun reply(): Pair<Int, String> {
+                      var line = rd.readLine() ?: return Pair(0, "")
+                      val code = line.take(3).toIntOrNull() ?: 0
+                      if (line.length > 3 && line[3] == '-') {
+                          while (true) {
+                              line = rd.readLine() ?: break
+                              if (line.startsWith("$code ")) break
+                          }
+                      }
+                      return Pair(code, line)
+                  }
+
+                  fun cmd(c: String): Pair<Int, String> {
+                      wr.write((c + "\r\n").toByteArray())
+                      wr.flush()
+                      return reply()
+                  }
+
+                  private fun pasv(): java.net.Socket? {
+                      val r = cmd("PASV")
+                      if (r.first != 227) return null
+                      val m = Regex("(\\d+),(\\d+),(\\d+),(\\d+),(\\d+),(\\d+)").find(r.second) ?: return null
+                      val p = m.groupValues
+                      val d = java.net.Socket()
+                      d.connect(java.net.InetSocketAddress(host, p[5].toInt() * 256 + p[6].toInt()), 6000)
+                      d.soTimeout = 15000
+                      return d
+                  }
+
+                  fun list(path: String): List<String> {
+                      val d = pasv() ?: return emptyList()
+                      val r = cmd("LIST $path")
+                      if (r.first >= 400 || r.first == 0) {
+                          d.close()
+                          return emptyList()
+                      }
+                      val text = d.getInputStream().readBytes().toString(Charsets.ISO_8859_1)
+                      d.close()
+                      if (r.first == 150 || r.first == 125) reply()
+                      return text.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
+                  }
+
+                  fun get(path: String, max: Int): ByteArray? {
+                      val d = pasv() ?: return null
+                      val r = cmd("RETR $path")
+                      if (r.first >= 400 || r.first == 0) {
+                          d.close()
+                          return null
+                      }
+                      val out = java.io.ByteArrayOutputStream()
+                      val buf = ByteArray(8192)
+                      val ins = d.getInputStream()
+                      while (true) {
+                          val n = ins.read(buf)
+                          if (n < 0) break
+                          out.write(buf, 0, n)
+                          if (out.size() > max) break
+                      }
+                      d.close()
+                      if (r.first == 150 || r.first == 125) {
+                          try { reply() } catch (e: Exception) {}
+                      }
+                      return if (out.size() > max) null else out.toByteArray()
+                  }
+
+                  fun close() {
+                      try { cmd("QUIT") } catch (e: Exception) {}
+                      try { sock.close() } catch (e: Exception) {}
+                  }
+              }
+
+              private fun sfo(b: ByteArray): Map<String, String> {
+                  val m = HashMap<String, String>()
+                  if (b.size < 20) return m
+                  val bb = java.nio.ByteBuffer.wrap(b).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                  if (bb.getInt(0) != 0x46535000) return m
+                  val keyOff = bb.getInt(8)
+                  val dataOff = bb.getInt(12)
+                  val n = bb.getInt(16)
+                  for (i in 0 until n) {
+                      val e = 20 + i * 16
+                      if (e + 16 > b.size) break
+                      val kOff = bb.getShort(e).toInt() and 0xFFFF
+                      val fmt = bb.getShort(e + 2).toInt() and 0xFFFF
+                      val len = bb.getInt(e + 4)
+                      val dOff = bb.getInt(e + 12)
+                      val ks = keyOff + kOff
+                      if (ks < 0 || ks >= b.size) continue
+                      var ke = ks
+                      while (ke < b.size && b[ke] != 0.toByte()) ke++
+                      val key = String(b, ks, ke - ks, Charsets.UTF_8)
+                      if (fmt == 0x0204 || fmt == 0x0004) {
+                          val st = dataOff + dOff
+                          if (st >= 0 && len >= 0 && st + len <= b.size) {
+                              var en = st
+                              while (en < st + len && b[en] != 0.toByte()) en++
+                              m[key] = String(b, st, en - st, Charsets.UTF_8)
+                          }
+                      }
+                  }
+                  return m
+              }
+
+              private fun small(png: ByteArray): String {
+                  return try {
+                      val bmp = android.graphics.BitmapFactory.decodeByteArray(png, 0, png.size) ?: return ""
+                      val sc = android.graphics.Bitmap.createScaledBitmap(bmp, 256, 256, true)
+                      val out = java.io.ByteArrayOutputStream()
+                      sc.compress(android.graphics.Bitmap.CompressFormat.JPEG, 75, out)
+                      Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+                  } catch (e: Exception) {
+                      ""
+                  }
+              }
+
+              /** Returns the games found and an error text (empty when it worked). */
+              fun scan(host: String, port: Int): Pair<List<Game>, String> {
+                  val ftp = Ftp(host, port)
+                  try {
+                      ftp.open()
+                  } catch (e: Exception) {
+                      ftp.close()
+                      return Pair(emptyList(), "Cannot connect to the PS4 FTP (port " + port + "). Start the FTP server on the PS4 first.")
+                  }
+                  try {
+                      val idRe = Regex("^CUSA\\d{5}$")
+                      val games = ArrayList<Game>()
+                      for (root in listOf("/user/appmeta", "/system_data/priv/appmeta", "/user/app")) {
+                          val ids = ftp.list(root).mapNotNull { it.split(Regex("\\s+")).lastOrNull() }.filter { idRe.matches(it) }.distinct()
+                          if (ids.isEmpty()) continue
+                          for (id in ids.take(100)) {
+                              var props: Map<String, String> = emptyMap()
+                              var icon = ""
+                              for (dir in listOf("$root/$id", "$root/$id/sce_sys")) {
+                                  if (props.isEmpty()) {
+                                      val b = ftp.get("$dir/param.sfo", 200000)
+                                      if (b != null) props = sfo(b)
+                                  }
+                                  if (icon.isEmpty()) {
+                                      val b = ftp.get("$dir/icon0.png", 3000000)
+                                      if (b != null) icon = small(b)
+                                  }
+                                  if (props.isNotEmpty() && icon.isNotEmpty()) break
+                              }
+                              val cat = props["CATEGORY"] ?: ""
+                              if (cat.isNotEmpty() && !cat.startsWith("gd")) continue
+                              games.add(Game(id, props["TITLE"] ?: id, icon))
+                          }
+                          if (games.isNotEmpty()) break
+                      }
+                      ftp.close()
+                      return if (games.isEmpty()) Pair(emptyList(), "No games found in the PS4 folders") else Pair(games, "")
+                  } catch (e: Exception) {
+                      ftp.close()
+                      return Pair(emptyList(), "Reading the PS4 failed: " + (e.message ?: "error"))
+                  }
+              }
+          }
+
           class HostModeActivity : Activity() {
               private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
@@ -1702,6 +1881,11 @@ jobs:
                   }
                   styleButton(registerButton, false)
                   actionsCard.addView(registerButton, gap(registerButton, 10))
+                  val scanButton = Button(this)
+                  scanButton.text = "Scan games from PS4"
+                  styleButton(scanButton, false)
+                  scanButton.setOnClickListener { scanGames(keyInput.text.toString().trim(), ipInput.text.toString().trim()) }
+                  actionsCard.addView(scanButton, gap(scanButton, 10))
 
                   button = Button(this)
                   styleButton(button, true)
@@ -1817,6 +2001,21 @@ jobs:
                                       c.setRequestProperty("x-host-key", key)
                                       if (c.responseCode == 200 && org.json.JSONObject(c.inputStream.bufferedReader().readText()).optBoolean("find", false)) {
                                           runOnUiThread { searchForAdmin(key, ipInput) }
+                                      }
+                                      c.disconnect()
+                                  } catch (e: Exception) {
+                                  }
+                              }.start()
+                          }
+                          if (!registering && !scanning && key.isNotEmpty()) {
+                              Thread {
+                                  try {
+                                      val c = java.net.URL(CloudStationGate.SERVER + "/host/scan-job").openConnection() as java.net.HttpURLConnection
+                                      c.connectTimeout = 30000
+                                      c.readTimeout = 30000
+                                      c.setRequestProperty("x-host-key", key)
+                                      if (c.responseCode == 200 && org.json.JSONObject(c.inputStream.bufferedReader().readText()).optBoolean("scan", false)) {
+                                          runOnUiThread { scanGames(key, ipInput.text.toString().trim()) }
                                       }
                                       c.disconnect()
                                   } catch (e: Exception) {
@@ -1953,6 +2152,54 @@ jobs:
                           show("")
                       } finally {
                           searching = false
+                      }
+                  }.start()
+              }
+
+              private var scanning = false
+
+              private fun reportScan(key: String, games: List<PsGameScan.Game>, error: String) {
+                  Thread {
+                      try {
+                          val arr = org.json.JSONArray()
+                          for (g in games) arr.put(org.json.JSONObject().put("titleId", g.titleId).put("name", g.name).put("icon", g.icon))
+                          val c = java.net.URL(CloudStationGate.SERVER + "/host/scan-result").openConnection() as java.net.HttpURLConnection
+                          c.requestMethod = "POST"
+                          c.connectTimeout = 30000
+                          c.readTimeout = 60000
+                          c.setRequestProperty("Content-Type", "application/json")
+                          c.setRequestProperty("x-host-key", key)
+                          c.doOutput = true
+                          val w = java.io.OutputStreamWriter(c.outputStream, Charsets.UTF_8)
+                          w.write(org.json.JSONObject().put("games", arr).put("error", error).toString())
+                          w.close()
+                          c.responseCode
+                          c.disconnect()
+                      } catch (e: Exception) {
+                      }
+                  }.start()
+              }
+
+              /** Reads the games installed on the PS4 (FTP) and sends them to CloudStation. */
+              private fun scanGames(key: String, ip: String) {
+                  if (scanning) return
+                  if (key.isEmpty() || ip.isEmpty()) {
+                      Toast.makeText(this, "The host key and the PS4 address are needed first", Toast.LENGTH_SHORT).show()
+                      if (key.isNotEmpty()) reportScan(key, emptyList(), "The host phone does not know the PS4 address yet")
+                      return
+                  }
+                  scanning = true
+                  Toast.makeText(this, "Reading games from the PS4...", Toast.LENGTH_SHORT).show()
+                  Thread {
+                      try {
+                          val r = PsGameScan.scan(ip, 2121)
+                          reportScan(key, r.first, r.second)
+                          val msg = if (r.second.isEmpty()) r.first.size.toString() + " games sent to CloudStation" else r.second
+                          runOnUiThread { Toast.makeText(this, msg, Toast.LENGTH_LONG).show() }
+                      } catch (e: Exception) {
+                          reportScan(key, emptyList(), "Scan failed: " + (e.message ?: "error"))
+                      } finally {
+                          scanning = false
                       }
                   }.start()
               }
