@@ -5,6 +5,7 @@ import CryptoKit
 import Network
 import Security
 import SwiftUI
+import AVFoundation
 import UIKit
 
 /// Server address (no trailing slash). Used by the gate and by the relay.
@@ -1378,6 +1379,7 @@ final class HostModeModel: ObservableObject {
 }
 
 struct HostModeView: View {
+    @State private var showQrScanner = false
     var autoCheck = false
     @Environment(\.dismiss) private var dismiss
     @State private var wizard: [String] = []
@@ -1548,6 +1550,7 @@ struct HostModeView: View {
                         .textInputAutocapitalization(.never)
                     TextField(csT("FTP port (2121)"), text: $ftpPort)
                         .keyboardType(.numberPad)
+                    Button(csT("Scan setup QR")) { showQrScanner = true }
                     Button(wizardBusy ? csT("Checking…") : csT("Check setup")) { Task { await runWizard() } }
                         .disabled(wizardBusy)
                     ForEach(wizard, id: \.self) { Text($0).font(.subheadline) }
@@ -1587,6 +1590,20 @@ struct HostModeView: View {
             .scrollContentBackground(.hidden)
             .background(Color(red: 0.027, green: 0.043, blue: 0.078).ignoresSafeArea())
             .preferredColorScheme(.dark)
+            .sheet(isPresented: $showQrScanner) {
+                CsQrScannerView { text in
+                    showQrScanner = false
+                    let key = URLComponents(string: text)?.queryItems?.first(where: { $0.name == "key" })?.value?
+                        .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    if !key.isEmpty {
+                        hostKey = key
+                        CsKeychain.set("hostKey", key)
+                        Task { await runWizard() }
+                    } else {
+                        wizard = [csT("This is not a CloudStation setup QR")]
+                    }
+                }
+            }
             .navigationTitle(csT("Host mode"))
             .task {
                 // The admin app can send a PIN: pick it up and register the PS4 here.
@@ -2278,6 +2295,8 @@ private let csAr: [String: String] = [
     "FTP port (2121)": "منفذ FTP (2121)",
     "Checking…": "جاري الفحص…",
     "Check setup": "فحص الإعداد",
+    "Scan setup QR": "مسح كود QR للإعداد",
+    "This is not a CloudStation setup QR": "هذا ليس كود إعداد CloudStation",
     "Only the PIN from the PS4 is needed, once. The address and Account ID are remembered.": "تحتاج فقط PIN من الـPS4 مرة واحدة. العنوان وAccount ID يُحفظان.",
     "Register PS4 (PIN only)": "تسجيل الـPS4 (PIN فقط)",
     "Link PSN account (games list)": "ربط حساب PSN (قائمة الألعاب)",
@@ -2346,5 +2365,75 @@ struct CsGuideView: View {
         }
         .environment(\.layoutDirection, lang == "ar" ? .rightToLeft : .leftToRight)
         .preferredColorScheme(.dark)
+    }
+}
+
+
+// MARK: - QR scanner (setup code from the admin app)
+
+struct CsQrScannerView: UIViewControllerRepresentable {
+    let onCode: (String) -> Void
+    func makeUIViewController(context: Context) -> CsQrScannerController {
+        let c = CsQrScannerController()
+        c.onCode = onCode
+        return c
+    }
+    func updateUIViewController(_ uiViewController: CsQrScannerController, context: Context) {}
+}
+
+final class CsQrScannerController: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
+    var onCode: ((String) -> Void)?
+    private let session = AVCaptureSession()
+    private var done = false
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .black
+        let label = UILabel()
+        label.text = csT("Scan setup QR")
+        label.textColor = .white
+        label.textAlignment = .center
+        label.frame = CGRect(x: 0, y: 40, width: view.bounds.width, height: 30)
+        label.autoresizingMask = [.flexibleWidth]
+        AVCaptureDevice.requestAccess(for: .video) { ok in
+            DispatchQueue.main.async {
+                guard ok, let dev = AVCaptureDevice.default(for: .video),
+                      let input = try? AVCaptureDeviceInput(device: dev),
+                      self.session.canAddInput(input) else {
+                    label.text = "Camera not available"
+                    self.view.addSubview(label)
+                    return
+                }
+                self.session.addInput(input)
+                let out = AVCaptureMetadataOutput()
+                if self.session.canAddOutput(out) {
+                    self.session.addOutput(out)
+                    out.setMetadataObjectsDelegate(self, queue: .main)
+                    out.metadataObjectTypes = [.qr]
+                }
+                let layer = AVCaptureVideoPreviewLayer(session: self.session)
+                layer.videoGravity = .resizeAspectFill
+                layer.frame = self.view.bounds
+                self.view.layer.addSublayer(layer)
+                self.view.addSubview(label)
+                DispatchQueue.global(qos: .userInitiated).async { self.session.startRunning() }
+            }
+        }
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        view.layer.sublayers?.forEach { if $0 is AVCaptureVideoPreviewLayer { $0.frame = view.bounds } }
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        if session.isRunning { session.stopRunning() }
+    }
+
+    func metadataOutput(_ output: AVCaptureMetadataOutput, didOutput objs: [AVMetadataObject], from: AVCaptureConnection) {
+        guard !done, let o = objs.first as? AVMetadataMachineReadableCodeObject, let s = o.stringValue else { return }
+        done = true
+        onCode?(s)
     }
 }

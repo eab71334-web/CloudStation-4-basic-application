@@ -1940,6 +1940,29 @@ jobs:
                   wizardView.textSize = 14f
                   styleButton(wizardBtn, false)
                   wizardBtn.setOnClickListener { runWizard(keyInput.text.toString().trim(), ipInput, wizardView) }
+                  val qrBtn = Button(this)
+                  qrBtn.text = CsL.t("Scan setup QR")
+                  styleButton(qrBtn, false)
+                  qrBtn.setOnClickListener {
+                      try {
+                          com.google.android.gms.codescanner.GmsBarcodeScanning.getClient(this).startScan()
+                              .addOnSuccessListener { b ->
+                                  val raw = b.rawValue ?: ""
+                                  val k = (android.net.Uri.parse(raw).getQueryParameter("key") ?: "").trim()
+                                  if (k.isNotEmpty()) {
+                                      keyInput.setText(k)
+                                      CsVault.put(prefs, "hostKey", k)
+                                      runWizard(k, ipInput, wizardView)
+                                  } else {
+                                      Toast.makeText(this, CsL.t("This is not a CloudStation setup QR"), Toast.LENGTH_LONG).show()
+                                  }
+                              }
+                              .addOnFailureListener { e -> Toast.makeText(this, CsL.t("Could not open the scanner") + ": " + (e.message ?: ""), Toast.LENGTH_LONG).show() }
+                      } catch (e: Throwable) {
+                          Toast.makeText(this, CsL.t("Could not open the scanner"), Toast.LENGTH_LONG).show()
+                      }
+                  }
+                  setupCard.addView(qrBtn, gap(qrBtn, 12))
                   setupCard.addView(wizardBtn, gap(wizardBtn, 12))
                   setupCard.addView(wizardView, gap(wizardView, 10))
                   if (intent.getBooleanExtra("cs_wizard", false)) runWizard(keyInput.text.toString().trim(), ipInput, wizardView)
@@ -2885,6 +2908,9 @@ jobs:
                   "FTP port (2121)" to "منفذ FTP (2121)",
                   "Checking…" to "جاري الفحص…",
                   "Check setup" to "فحص الإعداد",
+                  "Scan setup QR" to "مسح كود QR للإعداد",
+                  "This is not a CloudStation setup QR" to "هذا ليس كود إعداد CloudStation",
+                  "Could not open the scanner" to "تعذّر فتح الماسح",
                   "Only the PIN from the PS4 is needed, once. The address and Account ID are remembered." to "تحتاج فقط PIN من الـPS4 مرة واحدة. العنوان وAccount ID يُحفظان.",
                   "Register PS4 (PIN only)" to "تسجيل الـPS4 (PIN فقط)",
                   "Link PSN account (games list)" to "ربط حساب PSN (قائمة الألعاب)",
@@ -3099,6 +3125,12 @@ jobs:
               b = b[:m.end()] + '    implementation("com.squareup.okhttp3:okhttp:4.12.0")\n' + b[m.end():]
               open(build_file, "w", encoding="utf-8").write(b)
               print("OkHttp dependency added to", build_file)
+          b = open(build_file, encoding="utf-8").read()
+          if "play-services-code-scanner" not in b:
+              m = re.search(r"(?m)^dependencies\s*\{[ \t]*\r?\n", b)
+              b = b[:m.end()] + '    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")\n' + b[m.end():]
+              open(build_file, "w", encoding="utf-8").write(b)
+              print("code scanner dependency added")
           PY
 
       # Count hours only while a stream is running (3 small lines added to StreamSession.kt at build time).
