@@ -20,7 +20,7 @@ jobs:
         run: |
           set -x
           docker pull openorbisofficial/toolchain:latest
-          docker run --rm --user root -v "$PWD/ps4-agent":/workspace -w /workspace \
+          docker run --rm --user root -v "$PWD/ps4-agent":/work/ps4-agent -w /work/ps4-agent \
             openorbisofficial/toolchain:latest bash -c '
               for t in clang clang++ ld.lld; do
                 command -v $t >/dev/null || ln -s "$(command -v $t-12)" /usr/local/bin/$t
