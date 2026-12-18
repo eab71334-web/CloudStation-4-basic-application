@@ -16,19 +16,38 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Build the PKG with the OpenOrbis toolchain
+      - name: Download the latest OpenOrbis toolchain release
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -x
-          docker pull openorbisofficial/toolchain:latest
-          docker run --rm --user root -v "$PWD/ps4-agent":/work/ps4-agent -w /work/ps4-agent \
-            openorbisofficial/toolchain:latest bash -c '
-              for t in clang clang++ ld.lld; do
-                command -v $t >/dev/null || ln -s "$(command -v $t-12)" /usr/local/bin/$t
-              done
+          tag=$(gh api repos/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/latest --jq .tag_name)
+          echo "toolchain $tag"
+          gh api repos/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/latest --jq '.assets[]|.name'
+          mkdir -p oo dl
+          gh release download "$tag" --repo OpenOrbis/OpenOrbis-PS4-Toolchain --dir dl || true
+          ls -la dl
+          for f in dl/*.tar.gz; do [ -e "$f" ] && tar -xzf "$f" -C oo; done
+          for f in dl/*.zip; do [ -e "$f" ] && unzip -q -o "$f" -d oo; done
+          # some archives have one top folder: flatten it
+          if [ ! -d oo/bin ] && [ "$(ls oo | wc -l)" = 1 ]; then mv oo/*/* oo/ ; fi
+          ls -la oo oo/bin oo/bin/linux
+
+      - name: Build the PKG
+        run: |
+          set -x
+          docker run --rm --user root \
+            -v "$PWD/oo":/oo -v "$PWD/ps4-agent":/work/ps4-agent -w /work/ps4-agent \
+            ubuntu:20.04 bash -c '
+              export DEBIAN_FRONTEND=noninteractive
+              apt-get update -qq
+              apt-get install -y -qq --no-install-recommends make clang-12 lld-12 llvm-12 libicu66 libssl1.1 ca-certificates >/dev/null
+              ln -sf /usr/bin/clang-12 /usr/local/bin/clang
+              ln -sf /usr/bin/clang++-12 /usr/local/bin/clang++
+              ln -sf /usr/bin/ld.lld-12 /usr/local/bin/ld.lld
+              export OO_PS4_TOOLCHAIN=/oo
               export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1
-              ls -la /lib/OpenOrbisSDK/bin/linux /lib/OpenOrbisSDK/scripts || true
-              file /lib/OpenOrbisSDK/bin/linux/create-fself || true
-              ldd /lib/OpenOrbisSDK/bin/linux/create-fself || true
+              chmod +x /oo/bin/linux/* || true
               make
             '
           ls -la ps4-agent
