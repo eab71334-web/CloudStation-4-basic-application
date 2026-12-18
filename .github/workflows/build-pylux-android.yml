@@ -1945,7 +1945,7 @@ jobs:
                   styleButton(qrBtn, false)
                   qrBtn.setOnClickListener {
                       try {
-                          com.google.android.gms.codescanner.GmsBarcodeScanning.getClient(this).startScan()
+                          com.google.mlkit.vision.codescanner.GmsBarcodeScanning.getClient(this).startScan()
                               .addOnSuccessListener { b ->
                                   val raw = b.rawValue ?: ""
                                   val k = (android.net.Uri.parse(raw).getQueryParameter("key") ?: "").trim()
