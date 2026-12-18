@@ -1387,6 +1387,8 @@ struct HostModeView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var wizard: [String] = []
     @State private var wizardBusy = false
+    @State private var agentBusy = false
+    @State private var agentMessage = ""
     @State private var scanMessage = ""
     @State private var scanBusy = false
     @State private var showResetConfirm = false
@@ -1586,6 +1588,18 @@ struct HostModeView: View {
                         }
                     }
                     .disabled(scanBusy || hostKey.isEmpty || ps4Ip.isEmpty)
+                    Button(agentBusy ? csT("Sending…") : csT("Install agent on PS4")) {
+                        agentBusy = true
+                        agentMessage = ""
+                        Task {
+                            agentMessage = await CsAgentSender.install(ip: ps4Ip)
+                            agentBusy = false
+                        }
+                    }
+                    .disabled(agentBusy || ps4Ip.isEmpty)
+                    if !agentMessage.isEmpty {
+                        Text(agentMessage).font(.footnote).foregroundColor(.secondary)
+                    }
                     if !scanMessage.isEmpty {
                         Text(scanMessage).font(.footnote).foregroundColor(.secondary)
                     }
@@ -2263,6 +2277,14 @@ extension HostModeModel {
 // MARK: - Language (Arabic is the default for CloudStation screens; "EN" in the login screen switches)
 
 private let csAr: [String: String] = [
+    "Install agent on PS4": "تثبيت الوكيل على PS4",
+    "Sending…": "جارٍ الإرسال…",
+    "Could not download the agent files. Check the internet.": "تعذر تنزيل ملفات الوكيل. تحقق من الإنترنت.",
+    "The agent is already running on the PS4.": "الوكيل يعمل أصلاً على الـPS4.",
+    "Port 9090 refused. Make sure GoldHEN is loaded on the PS4 (it is after the jailbreak).": "المنفذ 9090 رفض الاتصال. تأكد أن GoldHEN محمّل على الـPS4 (بعد الجيلبريك).",
+    "The loader did not answer on port 9021. Try again once.": "المحمّل لم يرد على المنفذ 9021. جرّب مرة أخرى.",
+    "Agent is running on the PS4.": "الوكيل يعمل على الـPS4.",
+    "Sent, but the agent does not answer yet. Try again in a few seconds.": "أُرسل، لكن الوكيل لا يرد بعد. جرّب بعد ثوانٍ.",
     "No connection": "لا يوجد اتصال",
     "Looking for a free host…": "نبحث عن هوست متاح…",
     "No host available right now": "لا يوجد هوست متاح الآن",
@@ -2463,5 +2485,82 @@ final class CsQrScannerController: UIViewController, AVCaptureMetadataOutputObje
         guard !done, let o = objs.first as? AVMetadataMachineReadableCodeObject, let s = o.stringValue else { return }
         done = true
         onCode?(s)
+    }
+}
+
+
+// MARK: - Send the CloudStation agent to the PS4 (GoldHEN BinLoader 9090 -> elfldr 9021)
+enum CsAgentSender {
+    static let base = "https://github.com/eab71334-web/CloudStation-4/releases/download/ps4-payload-v1/"
+
+    static func send(_ data: Data, ip: String, port: UInt16) async -> Bool {
+        await withCheckedContinuation { cont in
+            let conn = NWConnection(host: NWEndpoint.Host(ip), port: NWEndpoint.Port(rawValue: port)!, using: .tcp)
+            var done = false
+            func finish(_ ok: Bool) {
+                if done { return }
+                done = true
+                conn.cancel()
+                cont.resume(returning: ok)
+            }
+            conn.stateUpdateHandler = { st in
+                switch st {
+                case .ready:
+                    conn.send(content: data, completion: .contentProcessed { err in
+                        DispatchQueue.global().asyncAfter(deadline: .now() + 1.5) { finish(err == nil) }
+                    })
+                case .failed, .cancelled:
+                    finish(false)
+                default: break
+                }
+            }
+            conn.start(queue: .global())
+            DispatchQueue.global().asyncAfter(deadline: .now() + 20) { finish(false) }
+        }
+    }
+
+    static func ping(ip: String) async -> String? {
+        await withCheckedContinuation { cont in
+            let conn = NWConnection(host: NWEndpoint.Host(ip), port: 8765, using: .tcp)
+            var done = false
+            func finish(_ s: String?) {
+                if done { return }
+                done = true
+                conn.cancel()
+                cont.resume(returning: s)
+            }
+            conn.stateUpdateHandler = { st in
+                switch st {
+                case .ready:
+                    conn.send(content: "GET /ping HTTP/1.0\r\n\r\n".data(using: .utf8), completion: .contentProcessed { _ in })
+                    conn.receive(minimumIncompleteLength: 1, maximumLength: 2048) { d, _, _, _ in
+                        finish(d.flatMap { String(data: $0, encoding: .utf8) })
+                    }
+                case .failed: finish(nil)
+                default: break
+                }
+            }
+            conn.start(queue: .global())
+            DispatchQueue.global().asyncAfter(deadline: .now() + 4) { finish(nil) }
+        }
+    }
+
+    static func install(ip: String) async -> String {
+        guard let l = URL(string: base + "elfldr.bin"), let a = URL(string: base + "cloudstation-agent.elf"),
+              let loader = try? await URLSession.shared.data(from: l).0,
+              let agent = try? await URLSession.shared.data(from: a).0,
+              loader.count > 1000, agent.count > 1000 else {
+            return csT("Could not download the agent files. Check the internet.")
+        }
+        if await ping(ip: ip) != nil { return csT("The agent is already running on the PS4.") }
+        guard await send(loader, ip: ip, port: 9090) else {
+            return csT("Port 9090 refused. Make sure GoldHEN is loaded on the PS4 (it is after the jailbreak).")
+        }
+        try? await Task.sleep(nanoseconds: 4_000_000_000)
+        guard await send(agent, ip: ip, port: 9021) else {
+            return csT("The loader did not answer on port 9021. Try again once.")
+        }
+        try? await Task.sleep(nanoseconds: 3_000_000_000)
+        return await ping(ip: ip) != nil ? csT("Agent is running on the PS4.") : csT("Sent, but the agent does not answer yet. Try again in a few seconds.")
     }
 }
