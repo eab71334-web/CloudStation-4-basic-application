@@ -6,6 +6,8 @@ import Network
 import Security
 import SwiftUI
 import AVFoundation
+import PhotosUI
+import CoreImage
 import UIKit
 
 /// Server address (no trailing slash). Used by the gate and by the relay.
@@ -1380,6 +1382,7 @@ final class HostModeModel: ObservableObject {
 
 struct HostModeView: View {
     @State private var showQrScanner = false
+    @State private var qrPhoto: PhotosPickerItem?
     var autoCheck = false
     @Environment(\.dismiss) private var dismiss
     @State private var wizard: [String] = []
@@ -1551,6 +1554,7 @@ struct HostModeView: View {
                     TextField(csT("FTP port (2121)"), text: $ftpPort)
                         .keyboardType(.numberPad)
                     Button(csT("Scan setup QR")) { showQrScanner = true }
+                    PhotosPicker(selection: $qrPhoto, matching: .images) { Text(csT("Scan QR from a photo")) }
                     Button(wizardBusy ? csT("Checking…") : csT("Check setup")) { Task { await runWizard() } }
                         .disabled(wizardBusy)
                     ForEach(wizard, id: \.self) { Text($0).font(.subheadline) }
@@ -1590,6 +1594,28 @@ struct HostModeView: View {
             .scrollContentBackground(.hidden)
             .background(Color(red: 0.027, green: 0.043, blue: 0.078).ignoresSafeArea())
             .preferredColorScheme(.dark)
+            .onChange(of: qrPhoto) { item in
+                guard let item = item else { return }
+                Task {
+                    var text = ""
+                    if let data = try? await item.loadTransferable(type: Data.self),
+                       let ci = CIImage(data: data),
+                       let det = CIDetector(ofType: CIDetectorTypeQRCode, context: nil, options: [CIDetectorAccuracy: CIDetectorAccuracyHigh]),
+                       let f = det.features(in: ci).first as? CIQRCodeFeature {
+                        text = f.messageString ?? ""
+                    }
+                    let key = URLComponents(string: text)?.queryItems?.first(where: { $0.name == "key" })?.value?
+                        .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    qrPhoto = nil
+                    if !key.isEmpty {
+                        hostKey = key
+                        CsKeychain.set("hostKey", key)
+                        await runWizard()
+                    } else {
+                        wizard = [csT(text.isEmpty ? "No QR code found in the photo" : "This is not a CloudStation setup QR")]
+                    }
+                }
+            }
             .sheet(isPresented: $showQrScanner) {
                 CsQrScannerView { text in
                     showQrScanner = false
@@ -2296,6 +2322,8 @@ private let csAr: [String: String] = [
     "Checking…": "جاري الفحص…",
     "Check setup": "فحص الإعداد",
     "Scan setup QR": "مسح كود QR للإعداد",
+    "Scan QR from a photo": "مسح QR من صورة في الاستديو",
+    "No QR code found in the photo": "لم نجد كود QR في الصورة",
     "This is not a CloudStation setup QR": "هذا ليس كود إعداد CloudStation",
     "Only the PIN from the PS4 is needed, once. The address and Account ID are remembered.": "تحتاج فقط PIN من الـPS4 مرة واحدة. العنوان وAccount ID يُحفظان.",
     "Register PS4 (PIN only)": "تسجيل الـPS4 (PIN فقط)",

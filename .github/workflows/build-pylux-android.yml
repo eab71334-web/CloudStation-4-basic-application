@@ -1963,6 +1963,25 @@ jobs:
                       }
                   }
                   setupCard.addView(qrBtn, gap(qrBtn, 12))
+                  val photoBtn = Button(this)
+                  photoBtn.text = CsL.t("Scan QR from a photo")
+                  styleButton(photoBtn, false)
+                  photoBtn.setOnClickListener {
+                      photoCallback = { raw ->
+                          val k = (android.net.Uri.parse(raw).getQueryParameter("key") ?: "").trim()
+                          if (k.isNotEmpty()) {
+                              keyInput.setText(k)
+                              CsVault.put(prefs, "hostKey", k)
+                              runWizard(k, ipInput, wizardView)
+                          } else {
+                              Toast.makeText(this, CsL.t("This is not a CloudStation setup QR"), Toast.LENGTH_LONG).show()
+                          }
+                      }
+                      val pick = Intent(Intent.ACTION_GET_CONTENT)
+                      pick.type = "image/*"
+                      startActivityForResult(Intent.createChooser(pick, CsL.t("Scan QR from a photo")), 76)
+                  }
+                  setupCard.addView(photoBtn, gap(photoBtn, 12))
                   setupCard.addView(wizardBtn, gap(wizardBtn, 12))
                   setupCard.addView(wizardView, gap(wizardView, 10))
                   if (intent.getBooleanExtra("cs_wizard", false)) runWizard(keyInput.text.toString().trim(), ipInput, wizardView)
@@ -2346,8 +2365,32 @@ jobs:
                   }.start()
               }
 
+              private var photoCallback: ((String) -> Unit)? = null
+
+              private fun readQrFromPhoto(uri: android.net.Uri) {
+                  try {
+                      val img = com.google.mlkit.vision.common.InputImage.fromFilePath(this, uri)
+                      val opts = com.google.mlkit.vision.barcode.BarcodeScannerOptions.Builder()
+                          .setBarcodeFormats(com.google.mlkit.vision.barcode.common.Barcode.FORMAT_QR_CODE).build()
+                      com.google.mlkit.vision.barcode.BarcodeScanning.getClient(opts).process(img)
+                          .addOnSuccessListener { list ->
+                              val raw = list.firstOrNull()?.rawValue
+                              if (raw == null) Toast.makeText(this, CsL.t("No QR code found in the photo"), Toast.LENGTH_LONG).show()
+                              else photoCallback?.invoke(raw)
+                          }
+                          .addOnFailureListener { Toast.makeText(this, CsL.t("No QR code found in the photo"), Toast.LENGTH_LONG).show() }
+                  } catch (e: Throwable) {
+                      Toast.makeText(this, CsL.t("No QR code found in the photo"), Toast.LENGTH_LONG).show()
+                  }
+              }
+
               override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
                   super.onActivityResult(requestCode, resultCode, data)
+                  if (requestCode == 76 && resultCode == RESULT_OK) {
+                      val uri = data?.data
+                      if (uri != null) readQrFromPhoto(uri)
+                      return
+                  }
                   if (requestCode == 79) {
                       registering = false
                       val okReg = resultCode == RESULT_OK
@@ -2909,6 +2952,8 @@ jobs:
                   "Checking…" to "جاري الفحص…",
                   "Check setup" to "فحص الإعداد",
                   "Scan setup QR" to "مسح كود QR للإعداد",
+                  "Scan QR from a photo" to "مسح QR من صورة في الاستديو",
+                  "No QR code found in the photo" to "لم نجد كود QR في الصورة",
                   "This is not a CloudStation setup QR" to "هذا ليس كود إعداد CloudStation",
                   "Could not open the scanner" to "تعذّر فتح الماسح",
                   "Only the PIN from the PS4 is needed, once. The address and Account ID are remembered." to "تحتاج فقط PIN من الـPS4 مرة واحدة. العنوان وAccount ID يُحفظان.",
@@ -3125,6 +3170,12 @@ jobs:
               b = b[:m.end()] + '    implementation("com.squareup.okhttp3:okhttp:4.12.0")\n' + b[m.end():]
               open(build_file, "w", encoding="utf-8").write(b)
               print("OkHttp dependency added to", build_file)
+          b = open(build_file, encoding="utf-8").read()
+          if "com.google.mlkit:barcode-scanning" not in b:
+              m = re.search(r"(?m)^dependencies\s*\{[ \t]*\r?\n", b)
+              b = b[:m.end()] + '    implementation("com.google.mlkit:barcode-scanning:17.3.0")\n' + b[m.end():]
+              open(build_file, "w", encoding="utf-8").write(b)
+              print("barcode-scanning dependency added")
           b = open(build_file, encoding="utf-8").read()
           if "play-services-code-scanner" not in b:
               m = re.search(r"(?m)^dependencies\s*\{[ \t]*\r?\n", b)
