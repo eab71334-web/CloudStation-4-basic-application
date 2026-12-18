@@ -29,27 +29,25 @@ jobs:
           ls -la dl
           for f in dl/*.tar.gz; do [ -e "$f" ] && tar -xzf "$f" -C oo; done
           for f in dl/*.zip; do [ -e "$f" ] && unzip -q -o "$f" -d oo; done
-          # some archives have one top folder: flatten it
-          if [ ! -d oo/bin ] && [ "$(ls oo | wc -l)" = 1 ]; then mv oo/*/* oo/ ; fi
-          ls -la oo oo/bin oo/bin/linux
+          tc=$(dirname "$(find oo -name link.x | head -1)")
+          echo "toolchain dir: $tc"
+          echo "OO_PS4_TOOLCHAIN=$PWD/$tc" >> "$GITHUB_ENV"
+          ls -la "$tc" "$tc/bin" "$tc/bin/linux" || true
 
       - name: Build the PKG
         run: |
           set -x
-          docker run --rm --user root \
-            -v "$PWD/oo":/oo -v "$PWD/ps4-agent":/work/ps4-agent -w /work/ps4-agent \
-            ubuntu:20.04 bash -c '
-              export DEBIAN_FRONTEND=noninteractive
-              apt-get update -qq
-              apt-get install -y -qq --no-install-recommends make clang-12 lld-12 llvm-12 libicu66 libssl1.1 ca-certificates >/dev/null
-              ln -sf /usr/bin/clang-12 /usr/local/bin/clang
-              ln -sf /usr/bin/clang++-12 /usr/local/bin/clang++
-              ln -sf /usr/bin/ld.lld-12 /usr/local/bin/ld.lld
-              export OO_PS4_TOOLCHAIN=/oo
-              export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1
-              chmod +x /oo/bin/linux/* || true
-              make
-            '
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang-18 lld-18 libicu-dev >/dev/null || sudo apt-get install -y -qq clang lld >/dev/null
+          for t in clang clang++ ld.lld; do
+            command -v $t >/dev/null || sudo ln -sf "$(command -v $t-18)" /usr/local/bin/$t
+          done
+          clang --version
+          chmod +x "$OO_PS4_TOOLCHAIN"/bin/linux/* || true
+          export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1
+          cd ps4-agent
+          make
+          cd ..
           ls -la ps4-agent
 
       - name: Keep the PKG
