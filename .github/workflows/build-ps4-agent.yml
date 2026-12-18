@@ -1,0 +1,48 @@
+name: Build PS4 agent (PKG)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "ps4-agent/**"
+      - ".github/workflows/build-ps4-agent.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  pkg:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the PKG with the OpenOrbis toolchain
+        run: |
+          set -x
+          docker pull openorbisofficial/toolchain:latest
+          docker run --rm --user root -v "$PWD/ps4-agent":/workspace -w /workspace \
+            openorbisofficial/toolchain:latest bash -c '
+              for t in clang clang++ ld.lld; do
+                command -v $t >/dev/null || ln -s "$(command -v $t-12)" /usr/local/bin/$t
+              done
+              export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1
+              make
+            '
+          ls -la ps4-agent
+
+      - name: Keep the PKG
+        uses: actions/upload-artifact@v4
+        with:
+          name: cloudstation-agent-pkg
+          path: ps4-agent/*.pkg
+          retention-days: 30
+
+      - name: Publish a release with the PKG
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="ps4-agent-v${{ github.run_number }}"
+          gh release create "$tag" ps4-agent/*.pkg \
+            --title "PS4 agent $tag" \
+            --notes "CloudStation Agent for a jailbroken PS4 (fw 9.00 + GoldHEN). Install the .pkg from a USB drive, open it on the PS4, then scan games from the host phone." \
+            --repo "${{ github.repository }}"
