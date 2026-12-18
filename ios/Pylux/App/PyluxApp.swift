@@ -1369,7 +1369,7 @@ final class HostModeModel: ObservableObject {
             do {
                 let (_, resp) = try await URLSession.shared.data(for: req)
                 let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-                self.consoleStatus = code == 200 ? "Console shared: \(name)" : "Could not share the console (\(code))"
+                self.consoleStatus = code == 200 ? "Console shared: \(name)" : (code == 401 ? csT("Wrong host key. Scan the setup QR from the admin app again.") : "Could not share the console (\(code))")
             } catch {
                 self.consoleStatus = csT("Could not share the console")
             }
@@ -2299,6 +2299,7 @@ private let csAr: [String: String] = [
     "Guide": "الدليل",
     "✓ PS4 found at ": "✓ تم العثور على الـPS4 على ",
     "games sent to CloudStation": "لعبة أُرسلت إلى CloudStation",
+    "Wrong host key. Scan the setup QR from the admin app again.": "مفتاح الهوست خاطئ. امسح كود QR من تطبيق الأدمن من جديد.",
 ]
 
 var csArabic: Bool { (UserDefaults.standard.string(forKey: "cs.lang") ?? "ar") == "ar" }
