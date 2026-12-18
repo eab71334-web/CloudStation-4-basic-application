@@ -26,6 +26,9 @@ jobs:
                 command -v $t >/dev/null || ln -s "$(command -v $t-12)" /usr/local/bin/$t
               done
               export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1
+              ls -la /lib/OpenOrbisSDK/bin/linux /lib/OpenOrbisSDK/scripts || true
+              file /lib/OpenOrbisSDK/bin/linux/create-fself || true
+              ldd /lib/OpenOrbisSDK/bin/linux/create-fself || true
               make
             '
           ls -la ps4-agent
