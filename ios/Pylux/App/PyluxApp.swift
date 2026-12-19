@@ -6,6 +6,7 @@ import Network
 import Security
 import SwiftUI
 import AVFoundation
+import Darwin
 import PhotosUI
 import CoreImage
 import UIKit
@@ -1500,6 +1501,7 @@ struct HostModeView: View {
             if let a = HostStore.current?.discoveredHosts.compactMap({ $0.hostAddr }).first, !a.isEmpty { found = a; break }
             try? await Task.sleep(nanoseconds: 1_000_000_000)
         }
+        if found.isEmpty { found = await CsAgentSender.scanSubnet() ?? "" }
         if found.isEmpty {
             wizard = lines + [csT("✗ No PS4 found. Turn it on (or rest mode) on the same network as this phone.")]
             return
@@ -1756,6 +1758,7 @@ struct HostModeView: View {
                             try? await Task.sleep(nanoseconds: 1_000_000_000)
                             if let a = HostStore.current?.discoveredHosts.first?.hostAddr, !a.isEmpty { found = a; break }
                         }
+                        if found.isEmpty { found = await CsAgentSender.scanSubnet() ?? "" }
                         if !found.isEmpty { ps4Ip = found }
                         await model.reportFind(hostKey: hostKey, ip: found)
                     }
@@ -2637,6 +2640,62 @@ enum CsAgentSender {
             conn.start(queue: .global())
             DispatchQueue.global().asyncAfter(deadline: .now() + 4) { finish(nil) }
         }
+    }
+
+    /// Looks through this phone's local network (/24) for a PS4: the CloudStation agent (8765) or Remote Play (9295).
+    static func scanSubnet() async -> String? {
+        var bases: [String] = []
+        var ifap: UnsafeMutablePointer<ifaddrs>?
+        if getifaddrs(&ifap) == 0, let first = ifap {
+            var p: UnsafeMutablePointer<ifaddrs>? = first
+            while let cur = p {
+                let a = cur.pointee
+                if let sa = a.ifa_addr, sa.pointee.sa_family == UInt8(AF_INET), (a.ifa_flags & UInt32(IFF_LOOPBACK)) == 0 {
+                    var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+                    if getnameinfo(sa, socklen_t(sa.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 {
+                        let ip = String(cString: host)
+                        let parts = ip.split(separator: ".")
+                        let priv = ip.hasPrefix("192.168.") || ip.hasPrefix("10.") || ip.hasPrefix("172.")
+                        if parts.count == 4, priv {
+                            let b = parts[0...2].joined(separator: ".")
+                            if !bases.contains(b) { bases.append(b) }
+                        }
+                    }
+                }
+                p = a.ifa_next
+            }
+            freeifaddrs(ifap)
+        }
+        func probe(_ ip: String, _ port: UInt16) async -> Bool {
+            await withCheckedContinuation { cont in
+                let c = NWConnection(host: NWEndpoint.Host(ip), port: NWEndpoint.Port(rawValue: port)!, using: .tcp)
+                var done = false
+                func end(_ ok: Bool) { if !done { done = true; c.cancel(); cont.resume(returning: ok) } }
+                c.stateUpdateHandler = { st in
+                    if case .ready = st { end(true) }
+                    if case .failed = st { end(false) }
+                }
+                c.start(queue: .global())
+                DispatchQueue.global().asyncAfter(deadline: .now() + 1.5) { end(false) }
+            }
+        }
+        for base in bases {
+            let hit: String? = await withTaskGroup(of: String?.self) { group in
+                for i in 1...254 {
+                    let ip = "\(base).\(i)"
+                    group.addTask {
+                        if await probe(ip, 8765) { return ip }
+                        if await probe(ip, 9295) { return ip }
+                        return nil
+                    }
+                }
+                for await r in group { if let r = r { group.cancelAll(); return r } }
+                return nil
+            }
+            if let h = hit { CsDiag.log("subnet scan found PS4 at \(h)"); return h }
+        }
+        CsDiag.log("subnet scan: nothing found in \(bases)")
+        return nil
     }
 
     static func install(ip: String) async -> String {
