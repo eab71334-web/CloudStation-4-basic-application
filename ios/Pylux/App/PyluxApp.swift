@@ -212,8 +212,8 @@ final class CloudStationGate: ObservableObject {
             morning: rpKey,
             videoWidth: UInt32(res.width),
             videoHeight: UInt32(res.height),
-            videoMaxFps: UInt32(prefs.fps),
-            videoBitrate: UInt32(prefs.effectiveBitrate),
+            videoMaxFps: UInt32(min(prefs.fps, 30)),   // lighter stream: the relay path adds delay
+            videoBitrate: UInt32(prefs.bitrate > 0 ? prefs.bitrate : 4000),
             videoCodec: prefs.codec
         )
         remoteLaunch = RemoteLaunch(info: info, gameName: c.gameName, titleId: c.titleId)
