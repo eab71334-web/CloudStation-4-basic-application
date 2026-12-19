@@ -78,6 +78,12 @@ final class CloudStationGate: ObservableObject {
     @Published private(set) var hostState = ""
     @Published private(set) var queuePosition = 0
     @Published var turnAlert = false
+    /// Seconds of play time left when the status was received (nil = unlimited).
+    @Published private(set) var remainingBase: Int?
+    private(set) var remainingStamp = Date()
+    @Published private(set) var rttMs = 0
+    @Published var timeWarning = false
+    private var warned = false
     private var autoStartDone = false
     /// Set by a cloudstation4://play link (admin app): start the PlayStation as soon as it is available.
     var pendingPlay = false
@@ -162,6 +168,7 @@ final class CloudStationGate: ObservableObject {
             return
         }
         if st == 503 { remoteStatus = csT("No host available right now"); return }
+        if st == 402 { remoteStatus = csT("Your play time is over"); await checkMe(); return }
         guard st == 200, let ticket = obj["ticket"] as? String else {
             remoteStatus = (obj["error"] as? String) ?? "Error"
             return
@@ -367,12 +374,32 @@ final class CloudStationGate: ObservableObject {
         if status == 200, isStreaming { sessionId = obj["sessionId"] as? Int }
     }
 
+    func applyRemaining(_ obj: [String: Any]) {
+        if let r = obj["remaining"] as? Int {
+            remainingBase = r
+            remainingStamp = Date()
+            if r > 300 { warned = false }
+            if r <= 300 && r > 0 && !warned && remoteActive { warned = true; timeWarning = true }
+        } else if obj.keys.contains("remaining") {
+            remainingBase = nil
+        }
+    }
+
+    /// Seconds left right now, counted down locally between server updates.
+    var remainingNow: Int? {
+        guard let b = remainingBase else { return nil }
+        return max(0, b - Int(Date().timeIntervalSince(remainingStamp)))
+    }
+
     private func ping() async {
         guard let sid = sessionId else {
             await beginSession()
             return
         }
+        let t0 = Date()
         guard let (status, obj) = await request("/api/session/ping", body: ["sessionId": sid]) else { return }
+        rttMs = Int(Date().timeIntervalSince(t0) * 1000)
+        applyRemaining(obj)
         if status == 401 || status == 403 {
             revoke(message: revokeMessage(obj))
             return
@@ -386,6 +413,7 @@ final class CloudStationGate: ObservableObject {
             revoke(message: revokeMessage(obj))
         } else if status == 200 {
             muted = (obj["muted"] as? Bool) ?? false
+            applyRemaining(obj)
         }
     }
 
@@ -873,6 +901,7 @@ final class RelayClientProxy: @unchecked Sendable {
         guard let (type, id, payload) = parseRelayFrame(data) else { return }
         switch type {
         case .tcpData:
+            CsNet.bytesIn += payload.count
             if tcpIn == 0 { CsDiag.log("player: first tcp data from PS4 (\(payload.count)B)") }
             tcpIn += payload.count
             tcp[id]?.send(content: payload, completion: .contentProcessed { _ in })
@@ -880,6 +909,7 @@ final class RelayClientProxy: @unchecked Sendable {
             CsDiag.log("player: tcp#\(id) closed by host")
             closeTCP(id, notify: false)
         case .udpData:
+            CsNet.bytesIn += payload.count
             if udpIn == 0 { CsDiag.log("player: first udp from PS4") }
             udpIn += 1
             udp[id]?.send(content: payload, completion: .contentProcessed { _ in })
@@ -1145,6 +1175,7 @@ struct RemoteOverlay: View {
                     .background(Color.black.opacity(0.6))
                     .cornerRadius(8)
             }
+            if gate.remoteActive { CsHud(gate: gate) }
             if !gate.remoteStatus.isEmpty {
                 Text(gate.remoteStatus)
                     .font(.caption2)
@@ -2331,6 +2362,12 @@ extension HostModeModel {
 // MARK: - Language (Arabic is the default for CloudStation screens; "EN" in the login screen switches)
 
 private let csAr: [String: String] = [
+    "Your play time is over": "انتهى وقت اللعب المتاح لك",
+    "5 minutes left": "بقيت 5 دقائق",
+    "Unlimited": "غير محدود",
+    "Time left": "الوقت المتبقي",
+    "time is over": "انتهى الوقت",
+    "OK": "حسناً",
     "Diagnostics": "الفحص",
     "Test PS4 ports": "فحص منافذ الـPS4",
     "Copy log": "نسخ السجل",
@@ -2698,5 +2735,55 @@ enum CsKeepAlive {
         player?.stop()
         player = nil
         if task != .invalid { UIApplication.shared.endBackgroundTask(task); task = .invalid }
+    }
+}
+
+
+// MARK: - Stream HUD: time left, connection speed and delay
+enum CsNet { static var bytesIn = 0 }
+
+struct CsHud: View {
+    @ObservedObject var gate: CloudStationGate
+    @State private var mbps = 0.0
+    @State private var last = CsNet.bytesIn
+    @State private var now = Date()
+    private let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+
+    private func clock(_ s: Int) -> String {
+        let h = s / 3600, m = (s % 3600) / 60, sec = s % 60
+        return h > 0 ? String(format: "%d:%02d:%02d", h, m, sec) : String(format: "%02d:%02d", m, sec)
+    }
+
+    private var quality: (String, Color) {
+        if gate.rttMs == 0 && mbps < 0.1 { return ("…", .gray) }
+        if gate.rttMs > 0 && gate.rttMs < 150 && mbps > 2 { return ("●", .green) }
+        if gate.rttMs < 350 && mbps > 0.8 { return ("●", .yellow) }
+        return ("●", .red)
+    }
+
+    var body: some View {
+        let left = gate.remainingNow
+        HStack(spacing: 10) {
+            Text(quality.0).foregroundColor(quality.1)
+            Label(left.map { clock($0) } ?? csT("Unlimited"), systemImage: "clock")
+                .foregroundColor((left ?? 9999) <= 300 ? .orange : .white)
+            Label(String(format: "%.1f Mb/s", mbps), systemImage: "arrow.down.circle")
+            if gate.rttMs > 0 { Label("\(gate.rttMs) ms", systemImage: "wifi") }
+        }
+        .font(.system(size: 12, weight: .semibold, design: .rounded))
+        .foregroundColor(.white)
+        .padding(.horizontal, 12).padding(.vertical, 7)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 1))
+        .id(now)
+        .onReceive(tick) { t in
+            now = t
+            let cur = CsNet.bytesIn
+            mbps = Double(cur - last) * 8 / 1_000_000
+            last = cur
+        }
+        .alert(csT("5 minutes left"), isPresented: $gate.timeWarning) {
+            Button(csT("OK"), role: .cancel) {}
+        }
     }
 }
