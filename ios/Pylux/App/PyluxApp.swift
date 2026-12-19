@@ -805,6 +805,7 @@ final class RelayClientProxy: @unchecked Sendable {
     private var udp: [UInt16: NWConnection] = [:]
     private var nextId: UInt16 = 1
     private var stopped = false
+    private var tcpIn = 0, udpIn = 0
     var onClosed: ((String) -> Void)?
 
     func start(token: String, ticket: String) throws {
@@ -815,6 +816,7 @@ final class RelayClientProxy: @unchecked Sendable {
         tcpParams.requiredLocalEndpoint = NWEndpoint.hostPort(host: loopback, port: NWEndpoint.Port(rawValue: 9295)!)
         let tl = try NWListener(using: tcpParams)
         tl.newConnectionHandler = { [weak self] conn in self?.q.async { self?.acceptTCP(conn) } }
+        tl.stateUpdateHandler = { st in CsDiag.log("player tcp 9295 listener: \(st)") }
         tl.start(queue: q)
         tcpListener = tl
 
@@ -823,9 +825,11 @@ final class RelayClientProxy: @unchecked Sendable {
         udpParams.requiredLocalEndpoint = NWEndpoint.hostPort(host: loopback, port: NWEndpoint.Port(rawValue: 9296)!)
         let ul = try NWListener(using: udpParams)
         ul.newConnectionHandler = { [weak self] conn in self?.q.async { self?.acceptUDP(conn) } }
+        ul.stateUpdateHandler = { st in CsDiag.log("player udp 9296 listener: \(st)") }
         ul.start(queue: q)
         udpListener = ul
 
+        CsDiag.log("player: connecting to relay")
         guard let url = relayWsURL("/ws/client?ticket=\(ticket)") else { return }
         socket.onBinary = { [weak self] d in self?.q.async { self?.handleFrame(d) } }
         socket.onClose = { [weak self] reason in self?.q.async { self?.finish(reason) } }
@@ -843,6 +847,7 @@ final class RelayClientProxy: @unchecked Sendable {
     private func finish(_ reason: String) {
         guard !stopped else { return }
         stopped = true
+        CsDiag.log("player: relay closed (\(reason))")
         shutdownLocal()
         onClosed?(reason)
     }
@@ -868,10 +873,15 @@ final class RelayClientProxy: @unchecked Sendable {
         guard let (type, id, payload) = parseRelayFrame(data) else { return }
         switch type {
         case .tcpData:
+            if tcpIn == 0 { CsDiag.log("player: first tcp data from PS4 (\(payload.count)B)") }
+            tcpIn += payload.count
             tcp[id]?.send(content: payload, completion: .contentProcessed { _ in })
         case .tcpClose:
+            CsDiag.log("player: tcp#\(id) closed by host")
             closeTCP(id, notify: false)
         case .udpData:
+            if udpIn == 0 { CsDiag.log("player: first udp from PS4") }
+            udpIn += 1
             udp[id]?.send(content: payload, completion: .contentProcessed { _ in })
         case .tcpOpen:
             break
@@ -881,6 +891,7 @@ final class RelayClientProxy: @unchecked Sendable {
     // Local TCP connections from Pylux (player -> PS4)
     private func acceptTCP(_ conn: NWConnection) {
         let id = allocId()
+        CsDiag.log("player: stream app opened tcp#\(id)")
         tcp[id] = conn
         conn.stateUpdateHandler = { [weak self] st in
             if case .failed = st { self?.q.async { self?.closeTCP(id, notify: true) } }
@@ -914,6 +925,7 @@ final class RelayClientProxy: @unchecked Sendable {
     // Local UDP datagrams from Pylux (one flow per source port)
     private func acceptUDP(_ conn: NWConnection) {
         let id = allocId()
+        CsDiag.log("player: stream app opened udp#\(id)")
         udp[id] = conn
         conn.start(queue: q)
         receiveUDP(conn, id)
@@ -1082,6 +1094,7 @@ struct RemoteLaunchView: View {
 
 struct RemoteOverlay: View {
     @EnvironmentObject private var gate: CloudStationGate
+    @ObservedObject private var diag = CsDiag.shared
     @State private var showHost = false
 
     private var stateText: String {
@@ -1139,6 +1152,13 @@ struct RemoteOverlay: View {
                     .padding(6)
                     .background(Color.black.opacity(0.6))
                     .cornerRadius(8)
+                Text(diag.text)
+                    .font(.system(size: 9, design: .monospaced))
+                    .foregroundColor(.white)
+                    .padding(6)
+                    .background(Color.black.opacity(0.6))
+                    .cornerRadius(8)
+                    .onTapGesture { UIPasteboard.general.string = diag.text }
             }
             HStack(spacing: 8) {
                 Button {
