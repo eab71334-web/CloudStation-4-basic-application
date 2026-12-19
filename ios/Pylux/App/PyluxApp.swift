@@ -661,7 +661,9 @@ final class RelayHost: @unchecked Sendable {
         }
     }
 
+    private var tcpBytes = 0, udpOut = 0, udpIn = 0
     private func connect() {
+        CsDiag.log("relay: connecting to server")
         guard !stopped, let url = relayWsURL("/ws/host") else { return }
         let s = RelaySocket()
         socket = s
@@ -675,6 +677,7 @@ final class RelayHost: @unchecked Sendable {
     private func closedByServer(_ reason: String) {
         socket = nil
         closeAll()
+        CsDiag.log("relay: server connection closed (\(reason)) tcp=\(tcpBytes)B udpOut=\(udpOut) udpIn=\(udpIn)")
         guard !stopped else { return }
         onStatus?("Disconnected (\(reason)). Retrying…")
         q.asyncAfter(deadline: .now() + 5) { [weak self] in self?.connect() }
@@ -683,11 +686,15 @@ final class RelayHost: @unchecked Sendable {
     private func handleControl(_ obj: [String: Any]) {
         switch obj["type"] as? String {
         case "hello":
+            CsDiag.log("relay: online (hello)")
             onStatus?(csT("Online, waiting for a player"))
         case "client_connected":
+            CsDiag.log("relay: player connected")
+            tcpBytes = 0; udpOut = 0; udpIn = 0
             closeAll()
             onStatus?("Player connected: \(obj["name"] as? String ?? "")")
         case "client_left":
+            CsDiag.log("relay: player left")
             closeAll()
             onStatus?(csT("Online, waiting for a player"))
         default:
@@ -713,10 +720,14 @@ final class RelayHost: @unchecked Sendable {
     private func openTCP(_ id: UInt16) {
         let c = NWConnection(host: NWEndpoint.Host(ps4Host), port: 9295, using: .tcp)
         tcp[id] = c
+        CsDiag.log("tcp#\(id): opening \(ps4Host):9295")
         c.stateUpdateHandler = { [weak self] st in
             guard let self = self else { return }
             switch st {
+            case .ready: CsDiag.log("tcp#\(id): connected to PS4")
+            case .waiting(let e): CsDiag.log("tcp#\(id): waiting \(e)")
             case .failed, .cancelled:
+                CsDiag.log("tcp#\(id): ended \(st)")
                 self.q.async {
                     if self.tcp[id] === c {
                         self.tcp[id] = nil
@@ -735,6 +746,8 @@ final class RelayHost: @unchecked Sendable {
         c.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, isComplete, error in
             guard let self = self else { return }
             if let d = data, !d.isEmpty {
+                if self.tcpBytes == 0 { CsDiag.log("tcp#\(id): first reply from PS4 (\(d.count)B)") }
+                self.tcpBytes += d.count
                 self.socket?.send(relayFrame(.tcpData, id: id, payload: d))
             }
             if isComplete || error != nil {
@@ -755,6 +768,8 @@ final class RelayHost: @unchecked Sendable {
             c.start(queue: q)
             receiveUDP(c, id)
         }
+        if udpOut == 0 { CsDiag.log("udp#\(id): first packet to PS4:9296") }
+        udpOut += 1
         c.send(content: payload, completion: .contentProcessed { _ in })
     }
 
@@ -762,6 +777,8 @@ final class RelayHost: @unchecked Sendable {
         c.receiveMessage { [weak self] data, _, _, error in
             guard let self = self else { return }
             if let d = data, !d.isEmpty {
+                if self.udpIn == 0 { CsDiag.log("udp#\(id): first packet from PS4") }
+                self.udpIn += 1
                 self.socket?.send(relayFrame(.udpData, id: id, payload: d))
             }
             if error != nil { return }
@@ -1191,6 +1208,8 @@ final class HostModeModel: ObservableObject {
         host = h
         running = true
         UIApplication.shared.isIdleTimerDisabled = true
+        CsKeepAlive.start()
+        CsDiag.log("hosting started for \(ps4Host)")
         h.start()
         ps4State = "offline"
         uploadConsole(hostKey: hostKey, ps4Host: ps4Host)
@@ -1323,6 +1342,8 @@ final class HostModeModel: ObservableObject {
         host = nil
         running = false
         UIApplication.shared.isIdleTimerDisabled = false
+        CsKeepAlive.stop()
+        CsDiag.log("hosting stopped")
     }
 
     /// Sends the registered PS4's credentials to the server so remote players can be given them.
@@ -1388,6 +1409,8 @@ struct HostModeView: View {
     @State private var wizard: [String] = []
     @State private var wizardBusy = false
     @State private var agentBusy = false
+    @State private var diagTest = ""
+    @ObservedObject private var diag = CsDiag.shared
     @State private var agentMessage = ""
     @State private var scanMessage = ""
     @State private var scanBusy = false
@@ -1560,6 +1583,17 @@ struct HostModeView: View {
                     Button(wizardBusy ? csT("Checking…") : csT("Check setup")) { Task { await runWizard() } }
                         .disabled(wizardBusy)
                     ForEach(wizard, id: \.self) { Text($0).font(.subheadline) }
+                }
+                Section(header: Text(csT("Diagnostics"))) {
+                    Button(csT("Test PS4 ports")) {
+                        Task { diagTest = await CsDiag.testPorts(ip: ps4Ip) }
+                    }
+                    .disabled(ps4Ip.isEmpty)
+                    if !diagTest.isEmpty {
+                        Text(diagTest).font(.system(.footnote, design: .monospaced))
+                    }
+                    Text(diag.text).font(.system(.caption2, design: .monospaced))
+                    Button(csT("Copy log")) { UIPasteboard.general.string = diag.text }
                 }
                 Section(footer: Text(psnMessage.isEmpty ? csT("Only the PIN from the PS4 is needed, once. The address and Account ID are remembered.") : psnMessage)) {
                     Button(csT("Register PS4 (PIN only)")) { showRegister = true }
@@ -2277,6 +2311,9 @@ extension HostModeModel {
 // MARK: - Language (Arabic is the default for CloudStation screens; "EN" in the login screen switches)
 
 private let csAr: [String: String] = [
+    "Diagnostics": "الفحص",
+    "Test PS4 ports": "فحص منافذ الـPS4",
+    "Copy log": "نسخ السجل",
     "Install agent on PS4": "تثبيت الوكيل على PS4",
     "Sending…": "جارٍ الإرسال…",
     "Could not download the agent files. Check the internet.": "تعذر تنزيل ملفات الوكيل. تحقق من الإنترنت.",
@@ -2562,5 +2599,84 @@ enum CsAgentSender {
         }
         try? await Task.sleep(nanoseconds: 3_000_000_000)
         return await ping(ip: ip) != nil ? csT("Agent is running on the PS4.") : csT("Sent, but the agent does not answer yet. Try again in a few seconds.")
+    }
+}
+
+
+// MARK: - Diagnostics (temporary) and background keep-alive
+final class CsDiag: ObservableObject {
+    static let shared = CsDiag()
+    @Published private(set) var text = ""
+    private var lines: [String] = []
+    private let fmt: DateFormatter = {
+        let f = DateFormatter(); f.dateFormat = "HH:mm:ss"; return f
+    }()
+
+    static func log(_ msg: String) {
+        let t = shared
+        DispatchQueue.main.async {
+            t.lines.append("\(t.fmt.string(from: Date())) \(msg)")
+            if t.lines.count > 60 { t.lines.removeFirst(t.lines.count - 60) }
+            t.text = t.lines.suffix(25).joined(separator: "\n")
+        }
+    }
+
+    /// Opens TCP 9295 (Remote Play) and the agent port, reports what answers.
+    static func testPorts(ip: String) async -> String {
+        func tcp(_ port: UInt16) async -> Bool {
+            await withCheckedContinuation { cont in
+                let c = NWConnection(host: NWEndpoint.Host(ip), port: NWEndpoint.Port(rawValue: port)!, using: .tcp)
+                var done = false
+                func end(_ ok: Bool) { if !done { done = true; c.cancel(); cont.resume(returning: ok) } }
+                c.stateUpdateHandler = { st in
+                    if case .ready = st { end(true) }
+                    if case .failed = st { end(false) }
+                }
+                c.start(queue: .global())
+                DispatchQueue.global().asyncAfter(deadline: .now() + 4) { end(false) }
+            }
+        }
+        let a = await tcp(9295), b = await tcp(2121), g = await tcp(9090), h = await tcp(8765)
+        func m(_ ok: Bool) -> String { ok ? "OK" : "no" }
+        return "9295 (Remote Play): \(m(a))\n2121 (FTP): \(m(b))\n9090 (GoldHEN): \(m(g))\n8765 (agent): \(m(h))"
+    }
+}
+
+import AVFoundation
+enum CsKeepAlive {
+    private static var player: AVAudioPlayer?
+    private static var task: UIBackgroundTaskIdentifier = .invalid
+
+    static func start() {
+        if player != nil { return }
+        do {
+            try AVAudioSession.sharedInstance().setCategory(.playback, options: [.mixWithOthers])
+            try AVAudioSession.sharedInstance().setActive(true)
+            // one second of silence, looped, keeps the app running in the background
+            let rate = 8000, n = rate
+            var d = Data()
+            func le32(_ v: Int) { var x = UInt32(v).littleEndian; d.append(Data(bytes: &x, count: 4)) }
+            func le16(_ v: Int) { var x = UInt16(v).littleEndian; d.append(Data(bytes: &x, count: 2)) }
+            d.append("RIFF".data(using: .ascii)!); le32(36 + n * 2)
+            d.append("WAVEfmt ".data(using: .ascii)!); le32(16); le16(1); le16(1); le32(rate); le32(rate * 2); le16(2); le16(16)
+            d.append("data".data(using: .ascii)!); le32(n * 2)
+            d.append(Data(count: n * 2))
+            let p = try AVAudioPlayer(data: d)
+            p.numberOfLoops = -1
+            p.volume = 0.01
+            p.prepareToPlay()
+            p.play()
+            player = p
+            CsDiag.log("keep-alive audio started")
+        } catch {
+            CsDiag.log("keep-alive failed: \(error.localizedDescription)")
+        }
+        task = UIApplication.shared.beginBackgroundTask(withName: "cs.host") { }
+    }
+
+    static func stop() {
+        player?.stop()
+        player = nil
+        if task != .invalid { UIApplication.shared.endBackgroundTask(task); task = .invalid }
     }
 }
