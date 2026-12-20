@@ -23,7 +23,9 @@ struct PyluxApp: App {
     var body: some Scene {
         WindowGroup {
             Group {
-                if gate.isAuthorized {
+                if gate.showPicker {
+                    ProfilePickerView()
+                } else if gate.isAuthorized {
                     ContentView()
                         .overlay(alignment: .bottomLeading) { RemoteOverlay() }
                         .overlay(alignment: .top) { PS4Banner() }
@@ -71,6 +73,8 @@ final class CloudStationGate: ObservableObject {
     private static let tokenKey = "cloudstation.token"
 
     @Published private(set) var isAuthorized: Bool
+    /// PS5-style "who is playing?" screen: shown at launch when accounts are saved on this phone.
+    @Published var showPicker = !CsProfiles.load().isEmpty
     @Published private(set) var isChecking = false
     @Published private(set) var muted = false
     @Published var errorMessage: String?
@@ -138,10 +142,13 @@ final class CloudStationGate: ObservableObject {
             return
         }
         if status == 200, let t = obj["token"] as? String {
+            resetForNewAccount()
             token = t
             muted = (obj["muted"] as? Bool) ?? false
             isAuthorized = true
+            showPicker = false
             startReporting()
+            await checkMe()   // learns the account name and saves it on the profiles screen
         } else {
             errorMessage = (obj["error"] as? String) ?? "Error"
         }
@@ -415,7 +422,46 @@ final class CloudStationGate: ObservableObject {
         } else if status == 200 {
             muted = (obj["muted"] as? Bool) ?? false
             applyRemaining(obj)
+            if let t = token, let n = obj["name"] as? String, !n.isEmpty {
+                CsProfiles.upsert(CsProfile(name: n, token: t))
+            }
         }
+    }
+
+    /// Clears the state of the previous account before another one starts.
+    private func resetForNewAccount() {
+        pingTask?.cancel()
+        pingTask = nil
+        sessionId = nil
+        isStreaming = false
+        hostState = ""
+        queuePosition = 0
+        turnAlert = false
+        remainingBase = nil
+        timeWarning = false
+        warned = false
+        autoStartDone = false
+        errorMessage = nil
+    }
+
+    /// The profiles screen: pick which saved account plays.
+    func openPicker() {
+        guard !CsProfiles.load().isEmpty else { return }
+        pingTask?.cancel()
+        pingTask = nil
+        showPicker = true
+    }
+
+    func select(_ p: CsProfile) async {
+        if token != p.token {
+            resetForNewAccount()
+            token = p.token
+            muted = false
+            isAuthorized = true
+        }
+        showPicker = false
+        startReporting()
+        await checkMe()
     }
 
     private func validateOnLaunch() async {
@@ -429,9 +475,11 @@ final class CloudStationGate: ObservableObject {
         pingTask = nil
         sessionId = nil
         isStreaming = false
+        if let t = token { CsProfiles.remove(token: t) }
         token = nil
         errorMessage = message
         isAuthorized = false
+        showPicker = !CsProfiles.load().isEmpty
         NotificationCenter.default.post(name: .cloudStationRevoked, object: nil)
     }
 
@@ -2520,6 +2568,117 @@ func csJpegBase64(_ data: Data, width: CGFloat, height: CGFloat, quality: CGFloa
     return jpg.base64EncodedString()
 }
 
+// MARK: - Accounts on this phone (PS5-style profile picker)
+
+struct CsProfile: Codable, Identifiable, Equatable {
+    var name: String
+    var token: String
+    var id: String { token }
+}
+
+enum CsProfiles {
+    static func load() -> [CsProfile] {
+        guard let s = CsKeychain.get("profiles"), let d = s.data(using: .utf8),
+              let a = try? JSONDecoder().decode([CsProfile].self, from: d) else { return [] }
+        return a
+    }
+    private static func save(_ a: [CsProfile]) {
+        if let d = try? JSONEncoder().encode(a), let s = String(data: d, encoding: .utf8) { CsKeychain.set("profiles", s) }
+    }
+    static func upsert(_ p: CsProfile) {
+        var a = load().filter { $0.token != p.token }
+        a.append(p)
+        save(a)
+    }
+    static func remove(token: String) { save(load().filter { $0.token != token }) }
+}
+
+struct ProfilePickerView: View {
+    @EnvironmentObject private var gate: CloudStationGate
+    @State private var profiles = CsProfiles.load()
+    @State private var adding = false
+    @AppStorage("cs.lang") private var csLang = "ar"
+    private let blue = Color(red: 0.0, green: 0.62, blue: 0.89)
+
+    private func color(_ name: String) -> [Color] {
+        let palette: [[Color]] = [
+            [Color(red: 0.0, green: 0.62, blue: 0.89), Color(red: 0.0, green: 0.3, blue: 0.7)],
+            [Color(red: 0.95, green: 0.45, blue: 0.2), Color(red: 0.75, green: 0.15, blue: 0.2)],
+            [Color(red: 0.4, green: 0.8, blue: 0.4), Color(red: 0.1, green: 0.5, blue: 0.35)],
+            [Color(red: 0.7, green: 0.45, blue: 0.95), Color(red: 0.35, green: 0.2, blue: 0.7)],
+            [Color(red: 0.95, green: 0.75, blue: 0.2), Color(red: 0.8, green: 0.45, blue: 0.1)],
+        ]
+        let h = name.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xFFFF }
+        return palette[h % palette.count]
+    }
+
+    var body: some View {
+        ZStack {
+            LinearGradient(colors: [Color(red: 0.03, green: 0.06, blue: 0.16), Color(red: 0.0, green: 0.0, blue: 0.03)],
+                           startPoint: .top, endPoint: .bottom).ignoresSafeArea()
+            VStack(spacing: 28) {
+                Spacer()
+                Image("PyluxLogo").resizable().aspectRatio(contentMode: .fit).frame(height: 70)
+                Text(csT("Who's playing?"))
+                    .font(.system(size: 28, weight: .bold))
+                    .foregroundColor(.white)
+                ScrollView {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 22)], spacing: 26) {
+                        ForEach(profiles) { p in
+                            Button {
+                                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                                Task { await gate.select(p) }
+                            } label: {
+                                VStack(spacing: 10) {
+                                    ZStack {
+                                        Circle().fill(LinearGradient(colors: color(p.name), startPoint: .topLeading, endPoint: .bottomTrailing))
+                                        Text(String(p.name.prefix(1)).uppercased())
+                                            .font(.system(size: 42, weight: .bold)).foregroundColor(.white)
+                                    }
+                                    .frame(width: 96, height: 96)
+                                    .shadow(color: .black.opacity(0.5), radius: 8)
+                                    Text(p.name).font(.subheadline.weight(.semibold)).foregroundColor(.white).lineLimit(1)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .contextMenu {
+                                Button(role: .destructive) {
+                                    CsProfiles.remove(token: p.token)
+                                    profiles = CsProfiles.load()
+                                } label: { Label(csT("Remove from this phone"), systemImage: "trash") }
+                            }
+                        }
+                        Button { adding = true } label: {
+                            VStack(spacing: 10) {
+                                ZStack {
+                                    Circle().fill(Color.white.opacity(0.08))
+                                    Circle().stroke(Color.white.opacity(0.35), style: StrokeStyle(lineWidth: 2, dash: [6, 5]))
+                                    Image(systemName: "plus").font(.system(size: 34, weight: .semibold)).foregroundColor(.white.opacity(0.85))
+                                }
+                                .frame(width: 96, height: 96)
+                                Text(csT("Add account")).font(.subheadline.weight(.semibold)).foregroundColor(.white.opacity(0.8))
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 30)
+                }
+                .frame(maxHeight: 340)
+                Spacer()
+                HStack(spacing: 24) {
+                    Button(csLang == "ar" ? "English" : "العربية") { csLang = (csLang == "ar") ? "en" : "ar" }
+                }
+                .font(.footnote).foregroundColor(blue)
+                Text("© 2026 Krg").font(.caption2).foregroundColor(.gray).padding(.bottom, 10)
+            }
+        }
+        .environment(\.layoutDirection, csLang == "ar" ? .rightToLeft : .leftToRight)
+        .preferredColorScheme(.dark)
+        .onAppear { profiles = CsProfiles.load() }
+        .sheet(isPresented: $adding) { CodeGateView().environmentObject(gate) }
+    }
+}
+
 // MARK: - Language (Arabic is the default for CloudStation screens; "EN" in the login screen switches)
 
 private let csAr: [String: String] = [
@@ -2627,6 +2786,7 @@ private let csAr: [String: String] = [
 ]
 
 private let csAr2: [String: String] = [
+    "Who's playing?": "من يلعب؟", "Add account": "إضافة حساب", "Switch account": "تبديل الحساب", "Remove from this phone": "إزالة من هذا الهاتف",
     "PS4 is on": "الـPS4 يعمل", "Another game is open now:": "لعبة أخرى مفتوحة الآن:", "Last played": "آخر لعب", "Game ID": "معرّف اللعبة",
     "Language": "اللغة",
     "Changes the language of the whole app": "يغيّر لغة التطبيق كله",

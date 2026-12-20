@@ -446,6 +446,12 @@ struct SettingsView: View {
                 }
             }
             .onChange(of: prefs.lowQuality) { _ in prefs.save() }
+
+            Button {
+                CloudStationGate.shared.openPicker()
+            } label: {
+                Text(csT("Switch account"))
+            }
         } header: {
             Text(csT("Stream options"))
         }
