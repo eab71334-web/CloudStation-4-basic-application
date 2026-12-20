@@ -1840,8 +1840,11 @@ struct CsGame: Identifiable {
     let titleId: String
     let name: String
     let image: String
+    var art: String = ""
     let lastPlayed: String
     var id: String { titleId }
+    /// Full-screen background of the game; falls back to the cover when the console had no artwork.
+    var backdrop: URL? { art.isEmpty ? cover : URL(string: art) }
     var cusa: String { titleId.components(separatedBy: "_").first ?? titleId }
     var cover: URL? {
         if image.hasPrefix("http") { return URL(string: image) }
@@ -1866,6 +1869,7 @@ extension CloudStationGate {
                 titleId: g["titleId"] as? String ?? "",
                 name: g["name"] as? String ?? "",
                 image: g["image"] as? String ?? "",
+                art: g["art"] as? String ?? "",
                 lastPlayed: g["lastPlayed"] as? String ?? ""))
         }
         if let r = obj["running"] as? [String: Any] {
@@ -1900,79 +1904,168 @@ struct GamesView: View {
     @EnvironmentObject private var gate: CloudStationGate
     @State private var info = CsGamesInfo()
     @State private var loaded = false
-    @State private var selected: CsGame?
-    private let blue = Color(red: 0.0, green: 0.62, blue: 0.89)
+    @State private var selectedId = ""
+
+    private var current: CsGame? { info.games.first { $0.id == selectedId } ?? info.games.first }
+    private var rtl: LayoutDirection { csArabic ? .rightToLeft : .leftToRight }
 
     private var stateText: String {
-        let s: String
         switch info.ps4 {
-        case "ready": s = "PS4 is on"
-        case "standby": s = csT("PS4 is in rest mode")
-        case "offline": s = csT("PS4 not reachable")
-        default: s = csT("PS4 status unknown")
+        case "ready": return csT("PS4 is on")
+        case "standby": return csT("PS4 is in rest mode")
+        case "offline": return csT("PS4 not reachable")
+        default: return csT("PS4 status unknown")
         }
-        return info.runningName.isEmpty ? s : "\(s)  •  Playing: \(info.runningName)"
+    }
+
+    private func note(for g: CsGame) -> String {
+        let same = !info.runningId.isEmpty && (info.runningId.components(separatedBy: "_").first ?? "") == g.cusa
+        if same { return csT("This game is open on the PS4 now. You will join it.") }
+        if !info.runningName.isEmpty { return csT("Another game is open now:") + " \(info.runningName)" }
+        return csT("The PS4 home opens, then pick this game.")
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                Text(stateText).font(.footnote).foregroundColor(.gray)
-                if info.games.isEmpty {
-                    Text(loaded
-                         ? (info.ps4 == "offline" ? csT("The PS4 host is offline right now") : csT("No games yet.\nThe owner has to link a PSN account on the host phone."))
-                         : csT("Loading…"))
-                        .foregroundColor(.white.opacity(0.7))
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 60)
-                } else {
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                        ForEach(info.games) { g in
-                            Button { selected = g } label: { card(g) }
-                                .buttonStyle(.plain)
+        ZStack {
+            Color(red: 0.02, green: 0.03, blue: 0.07)
+            backdrop
+            if info.games.isEmpty {
+                Text(loaded
+                     ? (info.ps4 == "offline" ? csT("The PS4 host is offline right now") : csT("No games yet.\nThe owner has to link a PSN account on the host phone."))
+                     : csT("Loading…"))
+                    .foregroundColor(.white.opacity(0.75))
+                    .multilineTextAlignment(.center)
+                    .padding(30)
+            } else if let g = current {
+                VStack(spacing: 0) {
+                    iconRow
+                        .padding(.top, 14)
+                    Spacer(minLength: 0)
+                    details(g)
+                }
+            }
+        }
+        .environment(\.layoutDirection, rtl)
+        .clipped()
+        .task { await load() }
+    }
+
+    private var backdrop: some View {
+        GeometryReader { geo in
+            ZStack {
+                if let g = current {
+                    AsyncImage(url: g.backdrop, transaction: Transaction(animation: .easeInOut(duration: 0.5))) { phase in
+                        switch phase {
+                        case .success(let img):
+                            img.resizable().scaledToFill()
+                                .frame(width: geo.size.width, height: geo.size.height)
+                                .blur(radius: g.art.isEmpty ? 28 : 0)
+                                .clipped()
+                                .transition(.opacity)
+                        default:
+                            Color.clear
+                        }
+                    }
+                    .id(g.id)
+                }
+                LinearGradient(colors: [Color.black.opacity(0.55), Color.black.opacity(0.05), Color.black.opacity(0.9)],
+                               startPoint: .top, endPoint: .bottom)
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+        }
+    }
+
+    private var iconRow: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 12) {
+                    ForEach(info.games) { g in
+                        let sel = g.id == current?.id
+                        AsyncImage(url: g.cover) { phase in
+                            switch phase {
+                            case .success(let img): img.resizable().scaledToFill()
+                            default: Color.white.opacity(0.12)
+                            }
+                        }
+                        .frame(width: sel ? 84 : 64, height: sel ? 84 : 64)
+                        .clipShape(RoundedRectangle(cornerRadius: sel ? 18 : 14))
+                        .overlay(RoundedRectangle(cornerRadius: sel ? 18 : 14).stroke(Color.white, lineWidth: sel ? 3 : 0))
+                        .opacity(sel ? 1 : 0.7)
+                        .shadow(color: .black.opacity(sel ? 0.5 : 0), radius: 8)
+                        .id(g.id)
+                        .onTapGesture {
+                            UISelectionFeedbackGenerator().selectionChanged()
+                            withAnimation(.easeInOut(duration: 0.25)) { selectedId = g.id }
                         }
                     }
                 }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
             }
-            .padding(14)
-            .padding(.bottom, 90)
+            .onChange(of: selectedId) { id in
+                withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) }
+            }
         }
-        .refreshable { await load() }
-        .task { await load() }
-        .sheet(item: $selected) { g in
-            GameDetailView(game: g, info: info)
-                .environmentObject(gate)
+        .frame(height: 100)
+    }
+
+    private func details(_ g: CsGame) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(g.name.isEmpty ? g.titleId : g.name)
+                .font(.system(size: 30, weight: .bold))
+                .foregroundColor(.white)
+                .lineLimit(3)
+                .shadow(color: .black.opacity(0.6), radius: 6)
+            Text(note(for: g))
+                .font(.footnote)
+                .foregroundColor(.white.opacity(0.8))
+            Button {
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                Task { await gate.startRemote() }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "play.fill")
+                    Text(csT("Play")).font(.system(size: 19, weight: .bold))
+                }
+                .foregroundColor(.black)
+                .frame(maxWidth: .infinity)
+                .frame(height: 54)
+                .background(Color.white)
+                .clipShape(Capsule())
+            }
+            .disabled(gate.remoteActive)
+            .opacity(gate.remoteActive ? 0.5 : 1)
+            HStack(spacing: 10) {
+                infoCard(csT("Status"), stateText)
+                infoCard(csT("Last played"), g.lastPlayed.count >= 10 ? String(g.lastPlayed.prefix(10)) : "—")
+                infoCard(csT("Game ID"), g.cusa)
+            }
         }
+        .padding(.horizontal, 18)
+        .padding(.bottom, 96)
+    }
+
+    private func infoCard(_ title: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.caption2).foregroundColor(.white.opacity(0.6))
+            Text(value).font(.footnote.weight(.semibold)).foregroundColor(.white).lineLimit(2).minimumScaleFactor(0.8)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(10)
+        .background(.ultraThinMaterial.opacity(0.6))
+        .clipShape(RoundedRectangle(cornerRadius: 14))
     }
 
     private func load() async {
-        if let i = await gate.fetchGames() { info = i }
-        loaded = true
-    }
-
-    private func card(_ g: CsGame) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            AsyncImage(url: g.cover) { phase in
-                switch phase {
-                case .success(let img): img.resizable().scaledToFill()
-                default: Color.white.opacity(0.08).overlay(Image("PyluxLogo").resizable().scaledToFit().padding(30).opacity(0.5))
-                }
+        if let i = await gate.fetchGames() {
+            info = i
+            if !info.games.contains(where: { $0.id == selectedId }) {
+                // start on the game that is open on the PS4, otherwise the first one
+                let run = info.runningId.components(separatedBy: "_").first ?? ""
+                selectedId = info.games.first(where: { !run.isEmpty && $0.cusa == run })?.id ?? info.games.first?.id ?? ""
             }
-            .aspectRatio(1, contentMode: .fit)
-            .clipped()
-            Text(g.name)
-                .font(.subheadline.weight(.bold))
-                .foregroundColor(.white)
-                .lineLimit(2, reservesSpace: true)
-                .padding(.horizontal, 10).padding(.top, 8)
-            Text(g.cusa)
-                .font(.caption)
-                .foregroundColor(blue)
-                .padding(.horizontal, 10).padding(.top, 2).padding(.bottom, 10)
         }
-        .background(Color.white.opacity(0.07))
-        .cornerRadius(16)
+        loaded = true
     }
 }
 
@@ -2336,30 +2429,95 @@ extension HostModeModel {
         return obj["scan"] as? Bool ?? false
     }
 
-    /// Reads the games from the PS4, sends them to CloudStation and returns a short message for the screen.
-    func runScan(hostKey: String, ip: String, port: Int = 2121) async -> String {
-        var games: [CsScanGame] = []
-        var error = ""
-        if ip.isEmpty {
-            error = csT("The host phone does not know the PS4 address yet")
-        } else {
-            let r = await Task.detached(priority: .utility) { csScanGames(host: ip, port: port) }.value
-            games = r.games
-            error = r.error
-        }
-        let list: [[String: String]] = games.map { ["titleId": $0.titleId, "name": $0.name, "icon": $0.icon] }
-        if let url = URL(string: csServerBase + "/host/scan-result"),
-           let data = try? JSONSerialization.data(withJSONObject: ["games": list, "error": error] as [String: Any]) {
-            var req = URLRequest(url: url)
-            req.httpMethod = "POST"
-            req.timeoutInterval = 60
-            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            req.setValue(hostKey, forHTTPHeaderField: "x-host-key")
-            req.httpBody = data
-            _ = try? await URLSession.shared.data(for: req)
-        }
-        return error.isEmpty ? "\(games.count) " + csT("games sent to CloudStation") : error
+    private func postScan(hostKey: String, games: [[String: String]], error: String, total: Int) async {
+        guard let url = URL(string: csServerBase + "/host/scan-result"),
+              let data = try? JSONSerialization.data(withJSONObject: ["games": games, "error": error, "total": total] as [String: Any]) else { return }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 90
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(hostKey, forHTTPHeaderField: "x-host-key")
+        req.httpBody = data
+        _ = try? await URLSession.shared.data(for: req)
     }
+
+    /// Reads the games from the PS4 (through the agent app when it runs, else FTP), sends them to CloudStation
+    /// and returns a short message for the screen.
+    func runScan(hostKey: String, ip: String, port: Int = 2121) async -> String {
+        if ip.isEmpty {
+            let e = csT("The host phone does not know the PS4 address yet")
+            await postScan(hostKey: hostKey, games: [], error: e, total: 0)
+            return e
+        }
+        // 1) the CloudStation agent on the PS4: real titles, icons and artwork, no FTP needed
+        if let list = await csAgentGameList(ip: ip), !list.isEmpty {
+            var sent = 0
+            var batch: [[String: String]] = []
+            for item in list {
+                var row: [String: String] = ["titleId": item.id, "name": item.name]
+                if let d = await csAgentFetch(ip: ip, path: "/icon/\(item.id)", max: 4_000_000) {
+                    row["icon"] = csJpegBase64(d, side: 256, quality: 0.75)
+                }
+                if item.art, let d = await csAgentFetch(ip: ip, path: "/art/\(item.id)", max: 12_000_000) {
+                    row["art"] = csJpegBase64(d, width: 800, height: 450, quality: 0.6)
+                }
+                batch.append(row)
+                if batch.count >= 6 {
+                    await postScan(hostKey: hostKey, games: batch, error: "", total: sent + batch.count)
+                    sent += batch.count
+                    batch = []
+                }
+            }
+            if !batch.isEmpty {
+                await postScan(hostKey: hostKey, games: batch, error: "", total: sent + batch.count)
+                sent += batch.count
+            }
+            return "\(sent) " + csT("games sent to CloudStation")
+        }
+        // 2) fallback: FTP
+        let r = await Task.detached(priority: .utility) { csScanGames(host: ip, port: port) }.value
+        let rows: [[String: String]] = r.games.map { ["titleId": $0.titleId, "name": $0.name, "icon": $0.icon] }
+        await postScan(hostKey: hostKey, games: rows, error: r.error, total: rows.count)
+        return r.error.isEmpty ? "\(r.games.count) " + csT("games sent to CloudStation") : r.error
+    }
+}
+
+struct CsAgentGame { let id: String; let name: String; let art: Bool }
+
+/// Games with an icon that the agent app on the PS4 reports (nil when the agent does not answer).
+func csAgentGameList(ip: String) async -> [CsAgentGame]? {
+    guard let d = await csAgentFetch(ip: ip, path: "/games", max: 2_000_000),
+          let obj = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any],
+          let arr = obj["games"] as? [[String: Any]] else { return nil }
+    return arr.compactMap { g in
+        guard let id = g["titleId"] as? String, (g["icon"] as? Bool) == true else { return nil }
+        if id.hasPrefix("CSTN") { return nil }
+        return CsAgentGame(id: id, name: (g["name"] as? String) ?? id, art: (g["art"] as? Bool) ?? false)
+    }
+}
+
+func csAgentFetch(ip: String, path: String, max: Int) async -> Data? {
+    guard let url = URL(string: "http://\(ip):8765\(path)") else { return nil }
+    var req = URLRequest(url: url)
+    req.timeoutInterval = 20
+    guard let (d, resp) = try? await URLSession.shared.data(for: req),
+          (resp as? HTTPURLResponse)?.statusCode == 200, d.count <= max else { return nil }
+    return d
+}
+
+func csJpegBase64(_ data: Data, side: CGFloat, quality: CGFloat) -> String {
+    csJpegBase64(data, width: side, height: side, quality: quality)
+}
+
+func csJpegBase64(_ data: Data, width: CGFloat, height: CGFloat, quality: CGFloat) -> String {
+    guard let img = UIImage(data: data) else { return "" }
+    let fmt = UIGraphicsImageRendererFormat()
+    fmt.scale = 1
+    let size = CGSize(width: width, height: height)
+    let jpg = UIGraphicsImageRenderer(size: size, format: fmt).jpegData(withCompressionQuality: quality) { _ in
+        img.draw(in: CGRect(origin: .zero, size: size))
+    }
+    return jpg.base64EncodedString()
 }
 
 // MARK: - Language (Arabic is the default for CloudStation screens; "EN" in the login screen switches)
@@ -2469,6 +2627,7 @@ private let csAr: [String: String] = [
 ]
 
 private let csAr2: [String: String] = [
+    "PS4 is on": "الـPS4 يعمل", "Another game is open now:": "لعبة أخرى مفتوحة الآن:", "Last played": "آخر لعب", "Game ID": "معرّف اللعبة",
     "Language": "اللغة",
     "Changes the language of the whole app": "يغيّر لغة التطبيق كله",
     "Mute sound": "كتم الصوت",
@@ -2756,7 +2915,7 @@ final class CsQrScannerController: UIViewController, AVCaptureMetadataOutputObje
 
 // MARK: - Send the CloudStation agent to the PS4 (GoldHEN BinLoader 9090 -> elfldr 9021)
 enum CsAgentSender {
-    static let base = "https://github.com/eab71334-web/CloudStation-4/releases/download/ps4-payload-v2/"
+    static let base = "https://github.com/eab71334-web/CloudStation-4/releases/download/ps4-payload-v3/"
 
     static func send(_ data: Data, ip: String, port: UInt16) async -> Bool {
         await withCheckedContinuation { cont in
