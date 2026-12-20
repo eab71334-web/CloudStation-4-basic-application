@@ -154,11 +154,11 @@ struct DonationPaywallView: View {
             pyluxLogo(size: 44)
 
             VStack(alignment: .leading, spacing: 3) {
-                Text("Keep CloudStation-4 alive")
+                Text(csT("Keep CloudStation-4 alive"))
                     .font(.system(size: 18, weight: .bold))
                     .foregroundColor(.white)
 
-                Text("Open source and community-maintained.")
+                Text(csT("Open source and community-maintained."))
                     .font(.system(size: 13))
                     .foregroundColor(.taglineTint)
             }
@@ -183,12 +183,12 @@ struct DonationPaywallView: View {
             pyluxLogo(size: 36)
 
             VStack(alignment: .leading, spacing: 2) {
-                Text("Keep CloudStation-4 alive")
+                Text(csT("Keep CloudStation-4 alive"))
                     .font(.system(size: 15, weight: .bold))
                     .foregroundColor(.white)
                     .lineLimit(1)
 
-                Text("Open source and community-maintained.")
+                Text(csT("Open source and community-maintained."))
                     .font(.system(size: 11))
                     .foregroundColor(.taglineTint)
                     .lineLimit(1)
@@ -226,7 +226,7 @@ struct DonationPaywallView: View {
         let bulletSpacing: CGFloat = compact ? 6 : 8
 
         return VStack(alignment: .leading, spacing: 0) {
-            Text("Enjoying CloudStation-4?")
+            Text(csT("Enjoying CloudStation-4?"))
                 .font(.system(size: titleSize, weight: .bold))
                 .foregroundColor(.white)
 
@@ -316,11 +316,11 @@ struct DonationPaywallView: View {
 
     private var pickSection: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Choose an amount")
+            Text(csT("Choose an amount"))
                 .font(.system(size: 16, weight: .bold))
                 .foregroundColor(.white)
 
-            Text("Pick a tier below. You only pay once.")
+            Text(csT("Pick a tier below. You only pay once."))
                 .font(.system(size: 13))
                 .foregroundColor(.supportTextSecondary)
                 .lineSpacing(2)
@@ -509,12 +509,12 @@ struct DonationPaywallView: View {
 
     private var paypalFallback: some View {
         VStack(spacing: 0) {
-            Text("Support via PayPal")
+            Text(csT("Support via PayPal"))
                 .font(.system(size: 16, weight: .bold))
                 .foregroundColor(.white)
                 .padding(.top, 16)
 
-            Text("App Store billing is not available here. Use the link below to open PayPal.")
+            Text(csT("App Store billing is not available here. Use the link below to open PayPal."))
                 .font(.system(size: 14))
                 .foregroundColor(.supportTextSecondary)
                 .multilineTextAlignment(.center)
@@ -522,7 +522,7 @@ struct DonationPaywallView: View {
                 .padding(.top, 8)
 
             if let url = URL(string: "https://www.paypal.com/ncp/payment/AGV5G9KZAPJX6") {
-                Link("Open PayPal link", destination: url)
+                Link(csT("Open PayPal link"), destination: url)
                     .font(.system(size: 15))
                     .foregroundColor(.accentLight)
                     .padding(.top, 14)
@@ -603,7 +603,7 @@ struct DonationPaywallView: View {
                 }
             }
         } label: {
-            Text("Restore purchases")
+            Text(csT("Restore purchases"))
                 .font(.system(size: fontSize))
                 .foregroundColor(.accentLight)
                 .frame(minHeight: fontSize > 12 ? 40 : 36)
@@ -615,7 +615,7 @@ struct DonationPaywallView: View {
         Button {
             dismiss()
         } label: {
-            Text("Maybe later")
+            Text(csT("Maybe later"))
                 .font(.system(size: fontSize))
                 .foregroundColor(.accentLight)
                 .frame(minHeight: fontSize > 12 ? 40 : 36)

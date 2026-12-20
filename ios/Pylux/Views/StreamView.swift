@@ -168,7 +168,7 @@ struct StreamView: View {
                             .foregroundColor(.white)
                             .multilineTextAlignment(.center)
                             .padding(.horizontal, 28)
-                        Text("This can take a while on some networks.")
+                        Text(csT("This can take a while on some networks."))
                             .font(.subheadline)
                             .foregroundColor(.white.opacity(0.72))
                             .multilineTextAlignment(.center)
@@ -285,18 +285,18 @@ struct StreamView: View {
                 break
             }
         }
-        .alert("Stream Ended", isPresented: $showQuitAlert) {
-            Button("OK") { dismiss() }
+        .alert(csT("Stream Ended"), isPresented: $showQuitAlert) {
+            Button(csT("OK")) { dismiss() }
         } message: {
             if case .quit(let reason, let reasonStr) = session.state {
                 let msg = reasonStr ?? chiakiQuitReasonDescription(reason)
                 Text(msg)
             } else {
-                Text("The stream has ended.")
+                Text(csT("The stream has ended."))
             }
         }
-        .alert("Connection Error", isPresented: $showErrorAlert) {
-            Button("OK") { dismiss() }
+        .alert(csT("Connection Error"), isPresented: $showErrorAlert) {
+            Button(csT("OK")) { dismiss() }
         } message: {
             Text(errorMessage)
         }
@@ -318,21 +318,21 @@ struct StreamView: View {
     private var overlayBar: some View {
         HStack(spacing: 12) {
             // On-Screen Controls toggle (matches Android's onScreenControlsSwitch)
-            Toggle("On-Screen Controls", isOn: $onScreenControls)
+            Toggle(csT("On-Screen Controls"), isOn: $onScreenControls)
                 .toggleStyle(.switch)
                 .font(.system(size: 13))
                 .foregroundColor(.white)
                 .fixedSize()
 
             // Touchpad Only toggle (matches Android's touchpadOnlySwitch)
-            Toggle("Touchpad only", isOn: $touchpadOnly)
+            Toggle(csT("Touchpad only"), isOn: $touchpadOnly)
                 .toggleStyle(.switch)
                 .font(.system(size: 13))
                 .foregroundColor(.white)
                 .fixedSize()
 
             // Performance stats overlay toggle (matches Android's statsSwitch)
-            Toggle("Stats", isOn: $showStats)
+            Toggle(csT("Stats"), isOn: $showStats)
                 .toggleStyle(.switch)
                 .font(.system(size: 13))
                 .foregroundColor(.white)
@@ -374,7 +374,7 @@ struct StreamView: View {
                 session.pause()
                 dismiss()
             } label: {
-                Text("Disconnect")
+                Text(csT("Disconnect"))
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
             }
@@ -440,7 +440,7 @@ private struct LoginPinEntryView: View {
                 .font(.body)
                 .foregroundStyle(.white.opacity(0.88))
                 .multilineTextAlignment(.center)
-                TextField("PIN", text: $pinEntry)
+                TextField(csT("PIN"), text: $pinEntry)
                     .keyboardType(.numberPad)
                     .textContentType(.oneTimeCode)
                     .multilineTextAlignment(.center)
@@ -457,9 +457,9 @@ private struct LoginPinEntryView: View {
                         }
                     }
                 HStack(spacing: 24) {
-                    Button("Cancel", role: .cancel, action: onCancel)
+                    Button(csT("Cancel"), role: .cancel, action: onCancel)
                         .foregroundStyle(.white)
-                    Button("Submit", action: onSubmit)
+                    Button(csT("Submit"), action: onSubmit)
                         .buttonStyle(.borderedProminent)
                         .disabled(pinEntry.count != 4)
                 }

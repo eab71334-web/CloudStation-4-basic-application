@@ -29,15 +29,15 @@ struct HostCardView: View {
         .contextMenu {
             if host.isRegistered {
                 Button { onWakeup?() } label: {
-                    Label("Wake Up", systemImage: "power")
+                    Label(csT("Wake Up"), systemImage: "power")
                 }
             }
             if case .manual = host {
                 Button { onEdit?() } label: {
-                    Label("Edit", systemImage: "pencil")
+                    Label(csT("Edit"), systemImage: "pencil")
                 }
                 Button(role: .destructive) { onDelete?() } label: {
-                    Label("Delete", systemImage: "trash")
+                    Label(csT("Delete"), systemImage: "trash")
                 }
             }
         }
@@ -91,22 +91,22 @@ struct HostCardView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     if case .psn = host {
                         // PSN host: show connection type instead of IP
-                        Text("Remote Connection")
+                        Text(csT("Remote Connection"))
                             .font(.system(size: 15, weight: .medium))
                             .foregroundColor(.primary)
                             .lineLimit(1)
                         if host.isRegistered {
-                            Text("Registered")
+                            Text(csT("Registered"))
                                 .font(.system(size: 13))
                                 .foregroundColor(.green)
                         } else {
-                            Text("Not Registered")
+                            Text(csT("Not Registered"))
                                 .font(.system(size: 13))
                                 .foregroundColor(.orange)
                         }
                     } else {
                         // Local host: IP Address
-                        Text("Address: \(host.hostAddress.isEmpty ? "–" : host.hostAddress)")
+                        Text(csT("Address") + ": \(host.hostAddress.isEmpty ? "–" : host.hostAddress)")
                             .font(.system(size: 15, weight: .medium))
                             .foregroundColor(.primary)
                             .lineLimit(1)

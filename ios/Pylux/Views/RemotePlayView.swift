@@ -68,34 +68,34 @@ struct RemotePlayView: View {
         .fullScreenCover(item: $connectInfo, onDismiss: { connectInfo = nil }) { info in
             StreamView(connectInfo: info)
         }
-        .alert("Console in Standby", isPresented: $showStandbyAlert) {
-            Button("Wake Up") {
+        .alert(csT("Console in Standby"), isPresented: $showStandbyAlert) {
+            Button(csT("Wake Up")) {
                 if let h = selectedHost { hostStore.wakeupHost(h) }
             }
-            Button("Connect") { connectToHost(selectedHost) }
-            Button("Cancel", role: .cancel) {}
+            Button(csT("Connect")) { connectToHost(selectedHost) }
+            Button(csT("Cancel"), role: .cancel) {}
         } message: {
-            Text("The console is currently in standby mode. Do you want to send a Wakeup packet instead of trying to connect immediately?")
+            Text(csT("The console is currently in standby mode. Do you want to send a Wakeup packet instead of trying to connect immediately?"))
         }
-        .alert("Not Registered", isPresented: $showUnregisteredAlert) {
-            Button("Auto Register") {
+        .alert(csT("Not Registered"), isPresented: $showUnregisteredAlert) {
+            Button(csT("Auto Register")) {
                 handleAutoRegisterRequest()
             }
-            Button("Manual Register") { showRegistration = true }
-            Button("Cancel", role: .cancel) {}
+            Button(csT("Manual Register")) { showRegistration = true }
+            Button(csT("Cancel"), role: .cancel) {}
         } message: {
-            Text("This console is not registered. Would you like to register it?")
+            Text(csT("This console is not registered. Would you like to register it?"))
         }
-        .alert("Sign In Required", isPresented: $showSignInRequiredAlert) {
-            Button("Sign In") {
+        .alert(csT("Sign In Required"), isPresented: $showSignInRequiredAlert) {
+            Button(csT("Sign In")) {
                 onSignInTapped()
             }
-            Button("Cancel", role: .cancel) {}
+            Button(csT("Cancel"), role: .cancel) {}
         } message: {
-            Text("Auto-registration requires you to be signed in. Please sign in to continue.")
+            Text(csT("Auto-registration requires you to be signed in. Please sign in to continue."))
         }
-        .alert("Registration Type", isPresented: $showPsnRegistTypeAlert) {
-            Button("Automatic") {
+        .alert(csT("Registration Type"), isPresented: $showPsnRegistTypeAlert) {
+            Button(csT("Automatic")) {
                 if let host = selectedHost, let duid = host.psnDuid {
                     autoRegistManager = AutoRegistrationManager(
                         hostName: host.name ?? "Console",
@@ -104,17 +104,17 @@ struct RemotePlayView: View {
                     )
                 }
             }
-            Button("Manual") { showRegistration = true }
-            Button("Cancel", role: .cancel) {}
+            Button(csT("Manual")) { showRegistration = true }
+            Button(csT("Cancel"), role: .cancel) {}
         } message: {
             if let host = selectedHost, !host.isPS5 {
-                Text("Would you like to use automatic registration (must be main PS4 console registered to your account)?")
+                Text(csT("Would you like to use automatic registration (must be main PS4 console registered to your account)?"))
             } else {
-                Text("Would you like to use automatic registration?")
+                Text(csT("Would you like to use automatic registration?"))
             }
         }
-        .alert("Remove Console?", isPresented: $showDeleteAlert) {
-            Button("Remove", role: .destructive) {
+        .alert(csT("Remove Console?"), isPresented: $showDeleteAlert) {
+            Button(csT("Remove"), role: .destructive) {
                 if case .manual(let mh) = hostToDelete {
                     // Also wipe the registered host data if one is linked
                     if let reg = mh.registeredHost {
@@ -123,13 +123,13 @@ struct RemotePlayView: View {
                     hostStore.deleteManualHost(mh.manualHost)
                 }
             }
-            Button("Keep", role: .cancel) {}
+            Button(csT("Keep"), role: .cancel) {}
         } message: {
             if case .manual(let mh) = hostToDelete {
                 if mh.registeredHost != nil {
-                    Text("This will remove the console entry and permanently delete all saved registration and encryption keys for \(mh.manualHost.host). You will need to re-register to connect again.")
+                    Text(csT("This will remove the console entry and permanently delete all saved registration and encryption keys for") + " \(mh.manualHost.host). " + csT("You will need to re-register to connect again."))
                 } else {
-                    Text("Are you sure you want to remove the console entry for \(mh.manualHost.host)?")
+                    Text(csT("Are you sure you want to remove the console entry for") + " \(mh.manualHost.host)?")
                 }
             }
         }
@@ -151,7 +151,7 @@ struct RemotePlayView: View {
             } else if hostStore.psnRefreshing {
                 ProgressView()
                     .progressViewStyle(CircularProgressViewStyle())
-                Text("Discovering consoles...")
+                Text(csT("Discovering consoles..."))
                     .font(.subheadline)
                     .foregroundColor(.secondary)
             } else {
@@ -346,7 +346,7 @@ struct RemotePlayView: View {
             morning: registered.rpKey,
             videoWidth: UInt32(res.width),
             videoHeight: UInt32(res.height),
-            videoMaxFps: UInt32(prefs.fps),
+            videoMaxFps: UInt32(prefs.effectiveFps),
             videoBitrate: UInt32(prefs.effectiveBitrate),
             videoCodec: prefs.codec
         )
@@ -407,7 +407,7 @@ struct RemotePlayView: View {
             morning: registered.rpKey,
             videoWidth: UInt32(res.width),
             videoHeight: UInt32(res.height),
-            videoMaxFps: UInt32(prefs.fps),
+            videoMaxFps: UInt32(prefs.effectiveFps),
             videoBitrate: UInt32(prefs.effectiveBitrate),
             videoCodec: prefs.codec,
             duid: duid,

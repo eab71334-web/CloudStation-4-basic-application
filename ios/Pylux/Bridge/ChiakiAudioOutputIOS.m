@@ -205,6 +205,13 @@ void ios_chiaki_audio_output_frame(int16_t *buf, size_t total_interleaved_sample
     PyluxChiakiAudioOutput *ao = ptr;
     if (!ao || !buf || total_interleaved_samples == 0)
         return;
+    // CloudStation: "Mute sound" setting (Settings > General). Re-read about every 0.5 s, not per frame.
+    static volatile int cs_muted = 0;
+    static volatile unsigned cs_counter = 0;
+    if ((cs_counter++ % 50u) == 0)
+        cs_muted = [[NSUserDefaults standardUserDefaults] boolForKey:@"cs.audioMuted"] ? 1 : 0;
+    if (cs_muted)
+        return;
     ring_push(ao, buf, total_interleaved_samples * sizeof(int16_t));
 }
 

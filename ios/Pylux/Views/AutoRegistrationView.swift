@@ -235,7 +235,7 @@ final class AutoRegistrationManager: ObservableObject, Identifiable {
             cInfo.ps5 = isPS5
             cInfo.video_width = UInt32(res.width)
             cInfo.video_height = UInt32(res.height)
-            cInfo.video_max_fps = UInt32(prefs.fps)
+            cInfo.video_max_fps = UInt32(prefs.effectiveFps)
             cInfo.video_bitrate = UInt32(prefs.effectiveBitrate)
             cInfo.video_codec = Int32(prefs.codec)
             cInfo.holepunch_session = hpSession.nativePtr()  // raw C pointer
@@ -364,7 +364,7 @@ struct AutoRegistrationView: View {
 
     var body: some View {
         VStack(spacing: 20) {
-            Text("Registering \(hostName)")
+            Text(csT("Registering") + " \(hostName)")
                 .font(.headline)
                 .padding(.top, 24)
 
@@ -386,7 +386,7 @@ struct AutoRegistrationView: View {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.system(size: 48))
                     .foregroundColor(.green)
-                Text("\(nickname) registered successfully!")
+                Text("\(nickname) " + csT("registered successfully!"))
                     .font(.subheadline)
                     .foregroundColor(.primary)
                     .multilineTextAlignment(.center)
@@ -408,13 +408,13 @@ struct AutoRegistrationView: View {
                 Spacer()
                 switch manager.state {
                 case .running:
-                    Button("Cancel") {
+                    Button(csT("Cancel")) {
                         manager.cancel()
                         onDismiss()
                     }
                     .foregroundColor(.red)
                 case .success:
-                    Button("Done") {
+                    Button(csT("Done")) {
                         if let host = manager.registeredHost {
                             onSuccess(host)
                         }
@@ -422,7 +422,7 @@ struct AutoRegistrationView: View {
                     }
                     .fontWeight(.medium)
                 case .failed:
-                    Button("Close") {
+                    Button(csT("Close")) {
                         onDismiss()
                     }
                 case .idle:

@@ -14,21 +14,21 @@ struct ManualHostView: View {
 
     var body: some View {
         Form {
-            Section("Connection") {
-                TextField("Host (IP address)", text: $host)
+            Section(csT("Connection")) {
+                TextField(csT("Host (IP address)"), text: $host)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .keyboardType(.numbersAndPunctuation)
             }
 
-            Section("Registered Console") {
+            Section(csT("Registered Console")) {
                 if hostStore.registeredHosts.isEmpty {
-                    Text("No registered consoles. Register on first connection.")
+                    Text(csT("No registered consoles. Register on first connection."))
                         .font(.callout)
                         .foregroundColor(.secondary)
                 } else {
-                    Picker("Registered Console", selection: $selectedRegisteredHostId) {
-                        Text("Register on first Connection").tag(nil as UUID?)
+                    Picker(csT("Registered Console"), selection: $selectedRegisteredHostId) {
+                        Text(csT("Register on first Connection")).tag(nil as UUID?)
                         ForEach(hostStore.registeredHosts) { rh in
                             Text(rh.serverNickname ?? rh.serverMacString)
                                 .tag(rh.id as UUID?)
@@ -47,7 +47,7 @@ struct ManualHostView: View {
 
             if existingHost != nil {
                 Section {
-                    Button("Delete", role: .destructive) {
+                    Button(csT("Delete"), role: .destructive) {
                         if let existing = existingHost {
                             hostStore.deleteManualHost(existing)
                         }
@@ -60,7 +60,7 @@ struct ManualHostView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
-                Button("Cancel") { dismiss() }
+                Button(csT("Cancel")) { dismiss() }
             }
         }
         .onAppear {

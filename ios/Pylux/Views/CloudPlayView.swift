@@ -334,7 +334,7 @@ struct CloudPlayView: View {
                         // !loading: catalogIsForeign holds a stale persisted value mid-fetch, so the
                         // banner must only reflect a COMPLETED fetch (otherwise it flashes on load).
                         if viewModel.catalogIsForeign && viewModel.warning == nil && !viewModel.loading {
-                            Text("Cloud catalog isn't fully available in your region; some titles may not stream.")
+                            Text(csT("Cloud catalog isn't fully available in your region; some titles may not stream."))
                                 .font(.caption)
                                 .foregroundColor(.black.opacity(0.85))
                                 .multilineTextAlignment(.center)
@@ -392,27 +392,27 @@ struct CloudPlayView: View {
             }
         }
         // Allocation error alert
-        .alert("Cloud Streaming Error", isPresented: .init(
+        .alert(csT("Cloud Streaming Error"), isPresented: .init(
             get: { viewModel.allocationError != nil },
             set: { if !$0 { viewModel.allocationError = nil } }
         )) {
-            Button("OK") { viewModel.allocationError = nil }
+            Button(csT("OK")) { viewModel.allocationError = nil }
         } message: {
             Text(viewModel.allocationError ?? "")
         }
         .alert(PingTimeoutError.alertTitle, isPresented: $viewModel.showPingTooHighDialog) {
-            Button("OK") { viewModel.showPingTooHighDialog = false }
+            Button(csT("OK")) { viewModel.showPingTooHighDialog = false }
         } message: {
             Text(PingTimeoutError.alertMessage)
         }
-        .alert("Add to Library", isPresented: Binding(
+        .alert(csT("Add to Library"), isPresented: Binding(
             get: { addToLibraryGame != nil },
             set: { if !$0 { addToLibraryGame = nil } }
         )) {
-            Button("Cancel", role: .cancel) {
+            Button(csT("Cancel"), role: .cancel) {
                 addToLibraryGame = nil
             }
-            Button("Add Now") {
+            Button(csT("Add Now")) {
                 if let g = addToLibraryGame {
                     let trimmed = g.conceptUrl.trimmingCharacters(in: .whitespacesAndNewlines)
                     if let url = URL(string: trimmed) {
@@ -424,10 +424,10 @@ struct CloudPlayView: View {
         } message: {
             Text("This game needs to be added to your library before you can stream it.\n\nAfter adding the game, pull down to refresh the game list.")
         }
-        .alert("Add to Library", isPresented: $showMissingConceptAlert) {
-            Button("OK", role: .cancel) {}
+        .alert(csT("Add to Library"), isPresented: $showMissingConceptAlert) {
+            Button(csT("OK"), role: .cancel) {}
         } message: {
-            Text("Unable to add this game to your library. The game URL is not available.")
+            Text(csT("Unable to add this game to your library. The game URL is not available."))
         }
         // Stream view
         .fullScreenCover(isPresented: $showStreamView) {
@@ -458,7 +458,7 @@ struct CloudPlayView: View {
                     }
                 }
                 Divider()
-                Button("Show all") {
+                Button(csT("Show all")) {
                     viewModel.setTagFilters([])
                 }
             } label: {
@@ -554,7 +554,7 @@ struct CloudPlayView: View {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 14))
                 .foregroundColor(.white.opacity(0.4))
-            TextField("Search games...", text: $viewModel.searchQuery)
+            TextField(csT("Search games..."), text: $viewModel.searchQuery)
                 .textFieldStyle(.plain)
                 .foregroundColor(.white)
                 .autocorrectionDisabled()
@@ -593,12 +593,12 @@ struct CloudPlayView: View {
         ScrollView {
             // Status bar: game count + active sort/filter
             HStack(spacing: 6) {
-                Text("\(viewModel.filteredGames.count) games")
+                Text("\(viewModel.filteredGames.count) " + csT("games"))
                     .font(.system(size: 12, weight: .medium))
                     .foregroundColor(.white.opacity(0.3))
 
                 if viewModel.showFavoritesOnly {
-                    Text("Favorites")
+                    Text(csT("Favorites"))
                         .font(.system(size: 10, weight: .bold))
                         .foregroundColor(.yellow.opacity(0.9))
                         .padding(.horizontal, 6)
@@ -660,11 +660,11 @@ struct CloudPlayView: View {
                 .foregroundColor(.white.opacity(0.3))
             
             VStack(spacing: 12) {
-                Text("Sign In Required")
+                Text(csT("Sign In Required"))
                     .font(.system(size: 22, weight: .semibold))
                     .foregroundColor(.white.opacity(0.9))
                 
-                Text("Sign in to your account to access Cloud Play")
+                Text(csT("Sign in to your account to access Cloud Play"))
                     .font(.subheadline)
                     .foregroundColor(.white.opacity(0.6))
                     .multilineTextAlignment(.center)
@@ -676,7 +676,7 @@ struct CloudPlayView: View {
             } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "person.circle.fill")
-                    Text("Sign In")
+                    Text(csT("Sign In"))
                         .fontWeight(.semibold)
                 }
                 .foregroundColor(.white)
@@ -697,7 +697,7 @@ struct CloudPlayView: View {
                 .progressViewStyle(.circular)
                 .scaleEffect(1.2)
                 .tint(.white.opacity(0.6))
-            Text("Loading games...")
+            Text(csT("Loading games..."))
                 .font(.system(size: 14, weight: .medium))
                 .foregroundColor(.white.opacity(0.5))
         }
@@ -711,11 +711,11 @@ struct CloudPlayView: View {
             Image(systemName: "gamecontroller")
                 .font(.system(size: 44))
                 .foregroundColor(.white.opacity(0.15))
-            Text("No games found")
+            Text(csT("No games found"))
                 .font(.system(size: 17, weight: .semibold))
                 .foregroundColor(.white.opacity(0.5))
             if !viewModel.searchQuery.isEmpty {
-                Text("Try a different search term")
+                Text(csT("Try a different search term"))
                     .font(.system(size: 13))
                     .foregroundColor(.white.opacity(0.3))
             }
@@ -736,7 +736,7 @@ struct CloudPlayView: View {
             Button {
                 viewModel.loadGames(npssoToken: npssoToken)
             } label: {
-                Text("Retry")
+                Text(csT("Retry"))
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundColor(.white)
                     .padding(.horizontal, 24)
@@ -812,7 +812,7 @@ struct CloudPlayView: View {
                             Button {
                                 viewModel.cancelAllocation()
                             } label: {
-                                Text("Cancel")
+                                Text(csT("Cancel"))
                                     .font(.system(size: 14, weight: .medium))
                                     .foregroundColor(.white.opacity(0.45))
                                     .padding(.horizontal, 22)

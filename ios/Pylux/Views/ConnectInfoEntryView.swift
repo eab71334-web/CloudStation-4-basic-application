@@ -20,35 +20,35 @@ struct ConnectInfoEntryView: View {
 
     var body: some View {
         Form {
-            Section("Connection") {
-                TextField("Host (IP)", text: $host)
+            Section(csT("Connection")) {
+                TextField(csT("Host (IP)"), text: $host)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-                Toggle("PS5", isOn: $ps5)
+                Toggle(csT("PS5"), isOn: $ps5)
             }
-            Section("Credentials") {
-                TextField("Regist Key (hex 32)", text: $registKey)
+            Section(csT("Credentials")) {
+                TextField(csT("Regist Key (hex 32)"), text: $registKey)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-                TextField("Morning (hex 32)", text: $morning)
+                TextField(csT("Morning (hex 32)"), text: $morning)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
             }
-            Section("Video") {
-                Picker("Resolution", selection: $resolutionIndex) {
-                    Text("720p").tag(0)
-                    Text("1080p").tag(1)
+            Section(csT("Video")) {
+                Picker(csT("Resolution"), selection: $resolutionIndex) {
+                    Text(csT("720p")).tag(0)
+                    Text(csT("1080p")).tag(1)
                 }
-                Picker("FPS", selection: $fpsIndex) {
-                    Text("30").tag(0)
-                    Text("60").tag(1)
+                Picker(csT("FPS"), selection: $fpsIndex) {
+                    Text(csT("30")).tag(0)
+                    Text(csT("60")).tag(1)
                 }
-                Picker("Codec", selection: $codecIndex) {
+                Picker(csT("Codec"), selection: $codecIndex) {
                     ForEach(0..<codecs.count, id: \.self) { Text(codecs[$0]).tag($0) }
                 }
             }
             Section {
-                Button("Connect") {
+                Button(csT("Connect")) {
                     if let info = buildConnectInfo() {
                         saveDefaults()
                         connectInfoToStream = info
@@ -57,7 +57,7 @@ struct ConnectInfoEntryView: View {
                 .disabled(!isValid)
             }
         }
-        .navigationTitle("Connect")
+        .navigationTitle(csT("Connect"))
         .fullScreenCover(item: $connectInfoToStream, onDismiss: { connectInfoToStream = nil }) { info in
             StreamView(connectInfo: info)
         }

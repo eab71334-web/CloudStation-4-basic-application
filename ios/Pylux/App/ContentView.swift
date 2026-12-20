@@ -8,6 +8,7 @@ struct ContentView: View {
     /// Main tab: 0 = Remote Play, 1 = Cloud Play.
     @State private var selectedTab = 0
     @State private var showSettings = false
+    @AppStorage("cs.lang") private var csLang = "ar"
     @State private var showAccountView = false
     @State private var npsso = SecureStore.shared.npsso
     @State private var isLoggedIn = !SecureStore.shared.npsso.isEmpty
@@ -32,6 +33,7 @@ struct ContentView: View {
                         .tag(1)
                 }
                 .tabViewStyle(.page(indexDisplayMode: .never))
+                .id(csLang)
             }
             .background(appBgColor)
             .preferredColorScheme(.dark)
@@ -54,10 +56,11 @@ struct ContentView: View {
         }) {
             NavigationStack {
                 SettingsView()
+                    .environment(\.layoutDirection, csLang == "ar" ? .rightToLeft : .leftToRight)
                     .environmentObject(hostStore)
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
-                            Button("Done") { showSettings = false }
+                            Button(csT("Done")) { showSettings = false }
                         }
                     }
             }
@@ -78,7 +81,7 @@ struct ContentView: View {
                     .environmentObject(hostStore)
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
-                            Button("Done") { showAccountView = false }
+                            Button(csT("Done")) { showAccountView = false }
                         }
                     }
             }

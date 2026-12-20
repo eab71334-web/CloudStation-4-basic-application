@@ -65,20 +65,20 @@ struct RegistrationView: View {
                     .foregroundColor(.accentColor)
                     .padding(.top, 16)
 
-                Text("Register Console")
+                Text(csT("Register Console"))
                     .font(.system(size: 32, weight: .bold))
 
                 // Host field
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Host").font(.caption).foregroundColor(.secondary)
-                    TextField("Host (IP or broadcast)", text: $host)
+                    Text(csT("Host")).font(.caption).foregroundColor(.secondary)
+                    TextField(csT("Host (IP or broadcast)"), text: $host)
                         .textFieldStyle(.roundedBorder)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                 }
 
                 // Broadcast toggle
-                Toggle("Broadcast", isOn: $broadcast)
+                Toggle(csT("Broadcast"), isOn: $broadcast)
 
                 // Console version (matches Android's ps4VersionRadioGroup)
                 VStack(alignment: .leading, spacing: 8) {
@@ -99,11 +99,11 @@ struct RegistrationView: View {
                 // PSN Account ID help (matches Android's psnAccountIdHelpGroup)
                 if consoleVersion != .ps4LT7 {
                     VStack(spacing: 4) {
-                        Text("About obtaining your Account ID, see")
+                        Text(csT("About obtaining your Account ID, see"))
                             .font(.callout)
                             .foregroundColor(.secondary)
                             .multilineTextAlignment(.center)
-                        Link("chiaki README",
+                        Link(csT("chiaki README"),
                              destination: URL(string: "https://git.sr.ht/~thestr4ng3r/chiaki/tree/master/item/README.md#obtaining-your-psn-accountid")!)
                             .font(.caption)
                     }
@@ -123,7 +123,7 @@ struct RegistrationView: View {
 
                 // PIN instructions (matches Android's pinHelp views)
                 VStack(spacing: 4) {
-                    Text("On your console, navigate to")
+                    Text(csT("On your console, navigate to"))
                         .font(.callout)
                         .foregroundColor(.secondary)
                     Text(consoleVersion.isPS5
@@ -131,22 +131,22 @@ struct RegistrationView: View {
                          : "Settings → Remote Play Connection Settings → Add Device")
                         .font(.callout)
                         .fontWeight(.bold)
-                    Text("to obtain the PIN")
+                    Text(csT("to obtain the PIN"))
                         .font(.callout)
                         .foregroundColor(.secondary)
                 }
 
                 // PIN field
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("PIN").font(.caption).foregroundColor(.secondary)
-                    TextField("8-digit PIN", text: $pin)
+                    Text(csT("PIN")).font(.caption).foregroundColor(.secondary)
+                    TextField(csT("8-digit PIN"), text: $pin)
                         .textFieldStyle(.roundedBorder)
                         .keyboardType(.numberPad)
                 }
 
                 // Register button
                 if !isExecuting {
-                    Button("Register") {
+                    Button(csT("Register")) {
                         startRegistration()
                     }
                     .buttonStyle(.borderedProminent)
@@ -180,7 +180,7 @@ struct RegistrationView: View {
                 }
 
                 if registSuccess {
-                    Button("Done") { dismiss() }
+                    Button(csT("Done")) { dismiss() }
                         .buttonStyle(.borderedProminent)
                 }
             }
@@ -194,11 +194,11 @@ struct RegistrationView: View {
                 DispatchQueue.main.async { startRegistration() }
             }
         }
-        .navigationTitle("Register Console")
+        .navigationTitle(csT("Register Console"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
-                Button("Cancel") {
+                Button(csT("Cancel")) {
                     registService?.stop()
                     dismiss()
                 }

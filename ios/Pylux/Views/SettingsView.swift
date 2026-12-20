@@ -61,10 +61,10 @@ enum MotionSource: String, Codable, CaseIterable, Identifiable {
     var id: String { rawValue }
     var label: String {
         switch self {
-        case .auto: return "Auto (controller, fall back to phone)"
-        case .controller: return "Controller only"
-        case .phone: return "Phone only"
-        case .off: return "Off"
+        case .auto: return csT("Auto (controller, fall back to phone)")
+        case .controller: return csT("Controller only")
+        case .phone: return csT("Phone only")
+        case .off: return csT("Off")
         }
     }
 }
@@ -75,6 +75,8 @@ struct StreamPreferences: Codable {
     var fps: Int = 60
     var bitrate: Int = 0               // 0 = auto (matches Android null -> auto)
     var codec: Int = 1                 // 0=H264, 1=H265 (matches Android default H265)
+    /// CloudStation: low quality = 540p, 30 fps, 2.5 Mbps (for slow connections / relay stutter).
+    var lowQuality: Bool = false
 
     // General
     var swapCrossMoon: Bool = false
@@ -112,7 +114,7 @@ struct StreamPreferences: Codable {
     static let cloudBitrateDefaultKbps = 20000
 
     private enum CodingKeys: String, CodingKey {
-        case resolutionIndex, fps, bitrate, codec
+        case resolutionIndex, fps, bitrate, codec, lowQuality
         case swapCrossMoon, rumbleEnabled, rumbleIntensity, motionSource, touchHapticsEnabled, logVerbose
         case motionEnabled // legacy bool, migrated into motionSource
         case adaptiveTriggersEnabled
@@ -171,6 +173,7 @@ struct StreamPreferences: Codable {
         fps = try c.decodeIfPresent(Int.self, forKey: .fps) ?? 60
         bitrate = try c.decodeIfPresent(Int.self, forKey: .bitrate) ?? 0
         codec = try c.decodeIfPresent(Int.self, forKey: .codec) ?? 1
+        lowQuality = try c.decodeIfPresent(Bool.self, forKey: .lowQuality) ?? false
         swapCrossMoon = try c.decodeIfPresent(Bool.self, forKey: .swapCrossMoon) ?? false
         rumbleEnabled = try c.decodeIfPresent(Bool.self, forKey: .rumbleEnabled) ?? true
         rumbleIntensity = Self.clampRumbleIntensity(
@@ -208,6 +211,7 @@ struct StreamPreferences: Codable {
         try c.encode(fps, forKey: .fps)
         try c.encode(bitrate, forKey: .bitrate)
         try c.encode(codec, forKey: .codec)
+        try c.encode(lowQuality, forKey: .lowQuality)
         try c.encode(swapCrossMoon, forKey: .swapCrossMoon)
         try c.encode(rumbleEnabled, forKey: .rumbleEnabled)
         try c.encode(rumbleIntensity, forKey: .rumbleIntensity)
@@ -240,6 +244,7 @@ struct StreamPreferences: Codable {
     }
 
     var resolution: StreamResolution {
+        if lowQuality { return kResolutions[1] }   // 540p
         let i = max(0, min(resolutionIndex, kResolutions.count - 1))
         return kResolutions[i]
     }
@@ -256,8 +261,12 @@ struct StreamPreferences: Codable {
     }
 
     /// Effective bitrate (user value or auto)
+    /// Low quality caps the frame rate at 30.
+    var effectiveFps: Int { lowQuality ? min(fps, 30) : fps }
+
     var effectiveBitrate: Int {
-        (bitrate >= 2000 && bitrate <= 50000) ? bitrate : autoBitrate
+        if lowQuality { return (bitrate >= 1000 && bitrate <= 50000) ? min(bitrate, 2500) : 2500 }
+        return (bitrate >= 2000 && bitrate <= 50000) ? bitrate : autoBitrate
     }
 
     /// Cloud resolution dimensions for PSCloud
@@ -355,9 +364,15 @@ struct SettingsView: View {
     /// Bumped when cloud ping results are saved so datacenter pickers reload from `SecureStore`.
     @State private var datacenterStoreRevision = 0
     @State private var showDonationPaywall = false
+    /// CloudStation: app language ("ar" / "en") and sound mute; both also read outside SwiftUI.
+    @AppStorage("cs.lang") private var csLang = "ar"
+    @AppStorage("cs.audioMuted") private var csAudioMuted = false
 
     var body: some View {
         Form {
+            // 0. CloudStation options: language, sound, quality
+            cloudStationSection
+
             // 1. Support
             if !DonationStore.productIDs.isEmpty {
                 supportSection
@@ -384,8 +399,9 @@ struct SettingsView: View {
             // 6. About
             aboutSection
         }
-        .navigationTitle("Settings")
+        .navigationTitle(csT("Settings"))
         .navigationBarTitleDisplayMode(.inline)
+        .environment(\.layoutDirection, csLang == "ar" ? .rightToLeft : .leftToRight)
         .onAppear {
             bitrateText = prefs.bitrate > 0 ? "\(prefs.bitrate)" : ""
             psnLoggedIn = PsnTokenStore.shared.hasTokens
@@ -393,6 +409,45 @@ struct SettingsView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .cloudDatacentersDidUpdate)) { _ in
             datacenterStoreRevision += 1
+        }
+    }
+
+    // MARK: - 0. CloudStation options
+
+    private var cloudStationSection: some View {
+        Section {
+            Picker(selection: $csLang) {
+                Text("العربية").tag("ar")
+                Text("English").tag("en")
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(csT("Language"))
+                    Text(csT("Changes the language of the whole app"))
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+            }
+
+            Toggle(isOn: $csAudioMuted) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(csT("Mute sound"))
+                    Text(csT("Turns off the game sound on this device"))
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+            }
+
+            Toggle(isOn: $prefs.lowQuality) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(csT("Low quality"))
+                    Text(csT("540p, 30 fps, 2.5 Mbps: smoother on a slow connection"))
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+            }
+            .onChange(of: prefs.lowQuality) { _ in prefs.save() }
+        } header: {
+            Text(csT("Stream options"))
         }
     }
 
@@ -406,7 +461,7 @@ struct SettingsView: View {
                     .environmentObject(hostStore)
             } label: {
                 HStack {
-                    Text("Account")
+                    Text(csT("Account"))
                     Spacer()
                     Text(psnLoggedIn ? "Signed In" : "Not Signed In")
                         .foregroundColor(psnLoggedIn ? .green : .secondary)
@@ -419,7 +474,7 @@ struct SettingsView: View {
                 RegisteredHostsView(hostStore: hostStore)
             } label: {
                 HStack {
-                    Text("Registered Consoles")
+                    Text(csT("Registered Consoles"))
                     Spacer()
                     Text("\(hostStore.registeredHosts.count)")
                         .foregroundColor(.secondary)
@@ -429,8 +484,8 @@ struct SettingsView: View {
             // Swap Cross/Moon (wired)
             Toggle(isOn: $prefs.swapCrossMoon) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Swap Cross/Moon and Box/Pyramid Buttons")
-                    Text("Swap face buttons if default mapping is incorrect (e.g. for 8BitDo controllers)")
+                    Text(csT("Swap Cross/Moon and Box/Pyramid Buttons"))
+                    Text(csT("Swap face buttons if default mapping is incorrect (e.g. for 8BitDo controllers)"))
                         .font(.caption)
                         .foregroundColor(.secondary)
                 }
@@ -439,8 +494,8 @@ struct SettingsView: View {
 
             Toggle(isOn: $prefs.rumbleEnabled) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Rumble")
-                    Text("Play console rumble on this device (Core Haptics on supported iPhones; legacy vibrate otherwise)")
+                    Text(csT("Rumble"))
+                    Text(csT("Play console rumble on this device (Core Haptics on supported iPhones; legacy vibrate otherwise)"))
                         .font(.caption)
                         .foregroundColor(.secondary)
                 }
@@ -450,7 +505,7 @@ struct SettingsView: View {
             if prefs.rumbleEnabled {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack {
-                        Text("Rumble Intensity")
+                        Text(csT("Rumble Intensity"))
                         Spacer()
                         Text("\(prefs.rumbleIntensity)%")
                             .foregroundColor(.secondary)
@@ -465,7 +520,7 @@ struct SettingsView: View {
                         step: 10,
                         onEditingChanged: { editing in if !editing { prefs.save() } }
                     )
-                    Text("Scales vibration strength; 100% matches the console")
+                    Text(csT("Scales vibration strength; 100% matches the console"))
                         .font(.caption)
                         .foregroundColor(.secondary)
                 }
@@ -473,8 +528,8 @@ struct SettingsView: View {
 
             Toggle(isOn: $prefs.adaptiveTriggersEnabled) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Adaptive Triggers")
-                    Text("DualSense adaptive-trigger resistance (physical DualSense only)")
+                    Text(csT("Adaptive Triggers"))
+                    Text(csT("DualSense adaptive-trigger resistance (physical DualSense only)"))
                         .font(.caption)
                         .foregroundColor(.secondary)
                 }
@@ -487,8 +542,8 @@ struct SettingsView: View {
                 }
             } label: {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Gyro / Motion")
-                    Text("Motion sensors sent to the console for gyro aiming")
+                    Text(csT("Gyro / Motion"))
+                    Text(csT("Motion sensors sent to the console for gyro aiming"))
                         .font(.caption)
                         .foregroundColor(.secondary)
                 }
@@ -497,8 +552,8 @@ struct SettingsView: View {
 
             Toggle(isOn: $prefs.touchHapticsEnabled) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Touch Haptics")
-                    Text("Light haptic feedback when using on-screen controls")
+                    Text(csT("Touch Haptics"))
+                    Text(csT("Light haptic feedback when using on-screen controls"))
                         .font(.caption)
                         .foregroundColor(.secondary)
                 }
@@ -508,8 +563,8 @@ struct SettingsView: View {
             if showWorkInProgressGeneralSettings {
                 Toggle(isOn: $prefs.logVerbose) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Verbose Logging")
-                        Text("Warning: This logs a LOT! Don't enable for regular use.")
+                        Text(csT("Verbose Logging"))
+                        Text(csT("Warning: This logs a LOT! Don't enable for regular use."))
                             .font(.caption)
                             .foregroundColor(.secondary)
                     }
@@ -517,14 +572,14 @@ struct SettingsView: View {
                 .onChange(of: prefs.logVerbose) { _ in prefs.save() }
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Session Logs")
-                    Text("Collected log files from previous sessions for debugging")
+                    Text(csT("Session Logs"))
+                    Text(csT("Collected log files from previous sessions for debugging"))
                         .font(.caption)
                         .foregroundColor(.secondary)
                 }
             }
         } header: {
-            Text("General")
+            Text(csT("General"))
         }
     }
 
@@ -536,9 +591,9 @@ struct SettingsView: View {
                 showDonationPaywall = true
             } label: {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Support CloudStation-4")
+                    Text(csT("Support CloudStation-4"))
                         .foregroundColor(.primary)
-                    Text("Donate to support development. Thank you for using CloudStation-4.")
+                    Text(csT("Donate to support development. Thank you for using CloudStation-4."))
                         .font(.caption)
                         .foregroundColor(.secondary)
                 }
@@ -547,7 +602,7 @@ struct SettingsView: View {
                 DonationPaywallView()
             }
         } header: {
-            Text("Support")
+            Text(csT("Support"))
         }
     }
 
@@ -556,7 +611,7 @@ struct SettingsView: View {
     private var remotePlaySection: some View {
         Section {
             // Resolution (4 options: 360p, 540p, 720p, 1080p)
-            Picker("Resolution", selection: $prefs.resolutionIndex) {
+            Picker(csT("Resolution"), selection: $prefs.resolutionIndex) {
                 ForEach(0..<kResolutions.count, id: \.self) { i in
                     Text(kResolutions[i].label).tag(i)
                 }
@@ -564,18 +619,18 @@ struct SettingsView: View {
             .onChange(of: prefs.resolutionIndex) { _ in prefs.save() }
 
             // FPS
-            Picker("FPS", selection: $prefs.fps) {
-                Text("30").tag(30)
-                Text("60").tag(60)
+            Picker(csT("FPS"), selection: $prefs.fps) {
+                Text(csT("30")).tag(30)
+                Text(csT("60")).tag(60)
             }
             .onChange(of: prefs.fps) { _ in prefs.save() }
 
             // Bitrate (with validation 2000-50000, matches Android)
             VStack(alignment: .leading, spacing: 2) {
                 HStack {
-                    Text("Bitrate")
+                    Text(csT("Bitrate"))
                     Spacer()
-                    TextField("Auto (\(prefs.autoBitrate))", text: $bitrateText)
+                    TextField(csT("Auto") + " (\(prefs.autoBitrate))", text: $bitrateText)
                         .textFieldStyle(.plain)
                         .multilineTextAlignment(.trailing)
                         .frame(width: 120)
@@ -594,20 +649,20 @@ struct SettingsView: View {
                         }
                 }
                 if prefs.bitrate > 0 && (prefs.bitrate < 2000 || prefs.bitrate > 50000) {
-                    Text("Valid range: 2000 - 50000 kbps")
+                    Text(csT("Valid range: 2000 - 50000 kbps"))
                         .font(.caption)
                         .foregroundColor(.red)
                 }
             }
 
             // Codec (default H.265, matches Android)
-            Picker("Codec", selection: $prefs.codec) {
-                Text("H.264").tag(0)
-                Text("H.265 (PS5 only)").tag(1)
+            Picker(csT("Codec"), selection: $prefs.codec) {
+                Text(csT("H.264")).tag(0)
+                Text(csT("H.265 (PS5 only)")).tag(1)
             }
             .onChange(of: prefs.codec) { _ in prefs.save() }
         } header: {
-            Text("Remote Play Settings")
+            Text(csT("Remote Play Settings"))
         }
     }
 
@@ -616,7 +671,7 @@ struct SettingsView: View {
     private var cloudLibrarySection: some View {
         Section {
             // Resolution
-            Picker("Resolution", selection: $prefs.cloudResolutionPscloud) {
+            Picker(csT("Resolution"), selection: $prefs.cloudResolutionPscloud) {
                 ForEach(kCloudResolutionsPscloud, id: \.value) { r in
                     Text(r.label).tag(r.value)
                 }
@@ -634,7 +689,7 @@ struct SettingsView: View {
                 label: "Bitrate"
             )
         } header: {
-            Text("Owned Games (PS5)")
+            Text(csT("Owned Games (PS5)"))
         }
     }
 
@@ -647,16 +702,16 @@ struct SettingsView: View {
             // catalog, so it lives in its own section above both.
             languagePicker()
         } header: {
-            Text("Cloud Settings")
+            Text(csT("Cloud Settings"))
         } footer: {
-            Text("Language availability depends on your datacenter's region.")
+            Text(csT("Language availability depends on your datacenter's region."))
         }
         // Full caveat shown as a popup only when a specific language is chosen,
         // keeping the inline section short.
-        .alert("Game Language", isPresented: $showLanguageInfo) {
-            Button("OK", role: .cancel) { }
+        .alert(csT("Game Language"), isPresented: $showLanguageInfo) {
+            Button(csT("OK"), role: .cancel) { }
         } message: {
-            Text("Not all regions support every language. A language only works on datacenters that offer it — if your chosen language isn't applied, pick a datacenter in a matching region.")
+            Text(csT("Not all regions support every language. A language only works on datacenters that offer it — if your chosen language isn't applied, pick a datacenter in a matching region."))
         }
     }
 
@@ -665,7 +720,7 @@ struct SettingsView: View {
     private var cloudCatalogSection: some View {
         Section {
             // Resolution
-            Picker("Resolution", selection: $prefs.cloudResolutionPsnow) {
+            Picker(csT("Resolution"), selection: $prefs.cloudResolutionPsnow) {
                 ForEach(kCloudResolutionsPsnow, id: \.value) { r in
                     Text(r.label).tag(r.value)
                 }
@@ -683,7 +738,7 @@ struct SettingsView: View {
                 label: "Bitrate"
             )
         } header: {
-            Text("Streamable Games (PS3/PS4)")
+            Text(csT("Streamable Games (PS3/PS4)"))
         }
     }
 
@@ -695,8 +750,8 @@ struct SettingsView: View {
 
     private func datacenterPicker(selection: Binding<String>, serviceType: String) -> some View {
         let datacenters = CloudDatacenterStore.loadDatacenters(for: serviceType)
-        return Picker("Datacenter", selection: selection) {
-            Text("Auto (Best Ping)").tag("Auto")
+        return Picker(csT("Datacenter"), selection: selection) {
+            Text(csT("Auto (Best Ping)")).tag("Auto")
             ForEach(datacenters, id: \.name) { dc in
                 let pingText = dc.ping > 0 ? "\(dc.ping)ms" : "—"
                 Text("\(dc.name) (\(pingText))").tag(dc.name)
@@ -746,8 +801,8 @@ struct SettingsView: View {
                 if !newValue.isEmpty { showLanguageInfo = true }
             }
         )
-        return Picker("Game Language", selection: selection) {
-            Text("Auto (\(catalogLocale))").tag("")
+        return Picker(csT("Game Language"), selection: selection) {
+            Text(csT("Auto") + " (\(catalogLocale))").tag("")
             ForEach(supported, id: \.self) { loc in
                 Text("\(Self.cloudLanguageName(loc)) (\(loc))").tag(loc)
             }
@@ -765,18 +820,18 @@ struct SettingsView: View {
                 HStack {
                     Image(systemName: "trash")
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Reset All Data")
-                        Text("Wipes registered consoles, account credentials, and all settings")
+                        Text(csT("Reset All Data"))
+                        Text(csT("Wipes registered consoles, account credentials, and all settings"))
                             .font(.caption)
                             .foregroundColor(.secondary)
                     }
                 }
             }
         } header: {
-            Text("Reset")
+            Text(csT("Reset"))
         }
-        .alert("Reset All Data?", isPresented: $showResetAlert) {
-            Button("Reset Everything", role: .destructive) {
+        .alert(csT("Reset All Data?"), isPresented: $showResetAlert) {
+            Button(csT("Reset Everything"), role: .destructive) {
                 SecureStore.shared.clearAll()
                 hostStore.registeredHosts = []
                 hostStore.manualHosts = []
@@ -784,9 +839,9 @@ struct SettingsView: View {
                 prefs = StreamPreferences()
                 prefs.save()
             }
-            Button("Cancel", role: .cancel) {}
+            Button(csT("Cancel"), role: .cancel) {}
         } message: {
-            Text("This will permanently delete all registered consoles, account credentials, and saved settings. This cannot be undone.")
+            Text(csT("This will permanently delete all registered consoles, account credentials, and saved settings. This cannot be undone."))
         }
     }
 
@@ -795,18 +850,18 @@ struct SettingsView: View {
     private var aboutSection: some View {
         Section {
             HStack {
-                Text("Version")
+                Text(csT("Version"))
                 Spacer()
                 Text(String(cString: pylux_version_string()))
                     .foregroundColor(.secondary)
             }
             NavigationLink(destination: LicenseView()) {
-                Text("License & Disclaimer")
+                Text(csT("License & Disclaimer"))
             }
         } header: {
-            Text("About")
+            Text(csT("About"))
         } footer: {
-            Text("© 2026 Krg. Based on Pylux and chiaki-ng.")
+            Text(csT("© 2026 Krg. Based on Pylux and chiaki-ng."))
         }
     }
 
@@ -856,10 +911,10 @@ struct RegisteredHostsView: View {
                     Image(systemName: "gamecontroller")
                         .font(.system(size: 48))
                         .foregroundColor(.secondary.opacity(0.5))
-                    Text("No consoles registered.")
+                    Text(csT("No consoles registered."))
                         .font(.subheadline)
                         .foregroundColor(.secondary)
-                    Text("Register a console from the Remote Play tab.")
+                    Text(csT("Register a console from the Remote Play tab."))
                         .font(.caption)
                         .foregroundColor(.secondary)
                         .multilineTextAlignment(.center)
@@ -899,7 +954,7 @@ struct RegisteredHostsView: View {
                 .listStyle(.insetGrouped)
             }
         }
-        .navigationTitle("Registered Consoles")
+        .navigationTitle(csT("Registered Consoles"))
         .navigationBarTitleDisplayMode(.inline)
         .alert(
             "Remove Console?",
@@ -909,11 +964,11 @@ struct RegisteredHostsView: View {
             ),
             presenting: hostPendingDelete
         ) { host in
-            Button("Remove", role: .destructive) {
+            Button(csT("Remove"), role: .destructive) {
                 hostStore.deleteRegisteredHost(host)
                 hostPendingDelete = nil
             }
-            Button("Cancel", role: .cancel) {
+            Button(csT("Cancel"), role: .cancel) {
                 hostPendingDelete = nil
             }
         } message: { host in
@@ -951,13 +1006,13 @@ struct AccountView: View {
                 signInSection
             }
         }
-        .navigationTitle("Account")
+        .navigationTitle(csT("Account"))
         .navigationBarTitleDisplayMode(.inline)
-        .alert("Sign Out?", isPresented: $showLogoutConfirm) {
-            Button("Sign Out", role: .destructive) { signOut() }
-            Button("Cancel", role: .cancel) {}
+        .alert(csT("Sign Out?"), isPresented: $showLogoutConfirm) {
+            Button(csT("Sign Out"), role: .destructive) { signOut() }
+            Button(csT("Cancel"), role: .cancel) {}
         } message: {
-            Text("You will need to sign in again to use online features and auto-registration.")
+            Text(csT("You will need to sign in again to use online features and auto-registration."))
         }
         .sheet(isPresented: $showWebView) {
             if let url = loginService.buildOAuthURL() {
@@ -1000,7 +1055,7 @@ struct AccountView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(onlineId.isEmpty ? "Account" : onlineId)
                             .font(.headline)
-                        Text("Signed in")
+                        Text(csT("Signed in"))
                             .font(.caption)
                             .foregroundColor(.secondary)
                     }
@@ -1011,7 +1066,7 @@ struct AccountView: View {
                 }
                 .padding(.vertical, 4)
             } header: {
-                Text("Signed In")
+                Text(csT("Signed In"))
             }
 
             Section {
@@ -1020,11 +1075,11 @@ struct AccountView: View {
                 } label: {
                     HStack {
                         Image(systemName: "rectangle.portrait.and.arrow.right")
-                        Text("Sign Out")
+                        Text(csT("Sign Out"))
                     }
                 }
             } footer: {
-                Text("Signing out removes your account tokens from this device. Your registered consoles will remain.")
+                Text(csT("Signing out removes your account tokens from this device. Your registered consoles will remain."))
             }
         }
     }
@@ -1034,12 +1089,12 @@ struct AccountView: View {
     private var signInSection: some View {
         Group {
             Section {
-                Text("Sign in with your account to discover consoles, enable auto-registration, and access Internet Play.")
+                Text(csT("Sign in with your account to discover consoles, enable auto-registration, and access Internet Play."))
                     .font(.subheadline)
                     .foregroundColor(.secondary)
                     .padding(.vertical, 2)
             } header: {
-                Text("Account")
+                Text(csT("Account"))
             }
 
             Section {
@@ -1049,7 +1104,7 @@ struct AccountView: View {
                     HStack {
                         Spacer()
                         Image(systemName: "arrow.right.circle.fill")
-                        Text("Login")
+                        Text(csT("Login"))
                             .fontWeight(.semibold)
                         Spacer()
                     }
@@ -1064,7 +1119,7 @@ struct AccountView: View {
                     HStack {
                         Spacer()
                         Image(systemName: "keyboard")
-                        Text("Manual Login")
+                        Text(csT("Manual Login"))
                         Spacer()
                     }
                 }
@@ -1077,20 +1132,20 @@ struct AccountView: View {
                         ProgressView()
                             .scaleEffect(0.8)
                             .padding(.trailing, 6)
-                        Text("Signing in...")
+                        Text(csT("Signing in..."))
                             .font(.subheadline)
                             .foregroundColor(.secondary)
                         Spacer()
                     }
                 }
             } header: {
-                Text("Sign In")
+                Text(csT("Sign In"))
             } footer: {
                 if let error = loginError {
                     Text(error)
                         .foregroundColor(.red)
                 } else {
-                    Text("Login opens a browser to sign in. If that doesn't work, try Manual Login.")
+                    Text(csT("Login opens a browser to sign in. If that doesn't work, try Manual Login."))
                         .font(.caption)
                         .foregroundColor(.secondary)
                 }
@@ -1145,9 +1200,9 @@ struct AccountView: View {
                         .padding(.vertical, 8)
                     }
                 } header: {
-                    Text("Login Code")
+                    Text(csT("Login Code"))
                 } footer: {
-                    Text("Enter this code on the website to link your account.")
+                    Text(csT("Enter this code on the website to link your account."))
                         .font(.caption)
                 }
                 
@@ -1156,7 +1211,7 @@ struct AccountView: View {
                         .font(.subheadline)
                         .foregroundColor(.secondary)
                 } header: {
-                    Text("Status")
+                    Text(csT("Status"))
                 }
                 
                 Section {
@@ -1165,7 +1220,7 @@ struct AccountView: View {
                     } label: {
                         HStack {
                             Image(systemName: "safari")
-                            Text("Open Browser")
+                            Text(csT("Open Browser"))
                         }
                         .frame(maxWidth: .infinity)
                     }
@@ -1178,7 +1233,7 @@ struct AccountView: View {
                         } label: {
                             HStack {
                                 Image(systemName: "checkmark.circle")
-                                Text("Check Status")
+                                Text(csT("Check Status"))
                             }
                             .frame(maxWidth: .infinity)
                         }
@@ -1186,17 +1241,17 @@ struct AccountView: View {
                         .tint(.green)
                     }
                 } header: {
-                    Text("Actions")
+                    Text(csT("Actions"))
                 } footer: {
                     Text("1. Tap 'Open Browser' to visit the login page\n2. Sign in and enter the code shown above\n3. Return here and tap 'Check Status'")
                         .font(.caption)
                 }
             }
-            .navigationTitle("Manual Login")
+            .navigationTitle(csT("Manual Login"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") {
+                    Button(csT("Cancel")) {
                         showManualLogin = false
                     }
                 }

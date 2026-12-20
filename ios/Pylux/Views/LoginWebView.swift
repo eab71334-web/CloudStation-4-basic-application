@@ -164,11 +164,11 @@ struct LoginWebViewContainer: View {
             LoginWebView(url: url, onNpsso: onNpsso) {
                 dismiss()
             }
-            .navigationTitle("Sign In")
+            .navigationTitle(csT("Sign In"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") {
+                    Button(csT("Cancel")) {
                         dismiss()
                     }
                 }

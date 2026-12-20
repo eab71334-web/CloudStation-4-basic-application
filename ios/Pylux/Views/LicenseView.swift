@@ -29,7 +29,7 @@ struct LicenseView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding()
         }
-        .navigationTitle("License")
+        .navigationTitle(csT("License"))
         .navigationBarTitleDisplayMode(.inline)
     }
 }
