@@ -72,6 +72,8 @@ class StreamInput {
             self.motionSource = StreamPreferences.load().motionSource
             self.reconfigureMotionSources()
         }
+        // every connected pad listens (a second pad on the same phone is merged into the same player)
+        for extra in GCController.controllers().dropFirst().reversed() { attachController(extra) }
         if let controller = GCController.controllers().first {
             attachController(controller)
         } else {
@@ -225,6 +227,21 @@ class StreamInput {
             updatePhysicalTouchpad(c)
         } else {
             clearPhysicalTouchpad()
+        }
+        // A second pad on the same phone drives the same virtual pad (the PS4 gives Remote Play one player slot):
+        // buttons are OR-ed, triggers take the larger value, a stick follows whichever pad moves it further.
+        for other in GCController.controllers() where other !== controller && other.extendedGamepad != nil {
+            var o = ChiakiControllerState()
+            fillGamepadState(&o, controller: other)
+            gamepad.buttons |= o.buttons
+            gamepad.l2_state = max(gamepad.l2_state, o.l2_state)
+            gamepad.r2_state = max(gamepad.r2_state, o.r2_state)
+            if abs(Int(o.left_x)) + abs(Int(o.left_y)) > abs(Int(gamepad.left_x)) + abs(Int(gamepad.left_y)) {
+                gamepad.left_x = o.left_x; gamepad.left_y = o.left_y
+            }
+            if abs(Int(o.right_x)) + abs(Int(o.right_y)) > abs(Int(gamepad.right_x)) + abs(Int(gamepad.right_y)) {
+                gamepad.right_x = o.right_x; gamepad.right_y = o.right_y
+            }
         }
         applyMotion(to: &gamepad, controller: controller)
         var merged = ChiakiControllerState()

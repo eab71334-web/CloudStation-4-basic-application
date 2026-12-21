@@ -444,6 +444,14 @@ final class CloudStationGate: ObservableObject {
         errorMessage = nil
     }
 
+    /// "Two players": asks the PS4 (through the host phone) to open the CloudStation app. Returns a message for the screen.
+    func requestTwoPlayer() async -> String {
+        guard let (status, obj) = await request("/api/twoplayer") else { return csT("No connection") }
+        if status == 200 { return csT("Signal sent. The PS4 opens CloudStation-4 in a moment.") }
+        if status == 409 { return csT("Press Play first, then try again.") }
+        return (obj["error"] as? String) ?? "Error"
+    }
+
     /// The profiles screen: pick which saved account plays.
     func openPicker() {
         guard !CsProfiles.load().isEmpty else { return }
@@ -1400,6 +1408,22 @@ final class HostModeModel: ObservableObject {
     }
 
     /// True when the admin app asked this phone to look for the PS4 on its network.
+    /// Commands from players (for example "openApp"): the PS4 opens the CloudStation app through the agent.
+    func runCommands(hostKey: String, ip: String) async {
+        guard !ip.isEmpty, let url = URL(string: csServerBase + "/host/commands") else { return }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 15
+        req.setValue(hostKey, forHTTPHeaderField: "x-host-key")
+        guard let (body, resp) = try? await URLSession.shared.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              let obj = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
+              let cmds = obj["commands"] as? [String] else { return }
+        for c in cmds where c == "openApp" {
+            let r = await csAgentFetch(ip: ip, path: "/launch/BREW00791", max: 4000)
+            CsDiag.log("openApp -> " + (r.flatMap { String(data: $0, encoding: .utf8) } ?? "agent did not answer"))
+        }
+    }
+
     func findJob(hostKey: String) async -> Bool {
         guard let url = URL(string: csServerBase + "/host/find-job") else { return false }
         var req = URLRequest(url: url)
@@ -1799,6 +1823,7 @@ struct HostModeView: View {
                         scanMessage = await model.runScan(hostKey: hostKey, ip: ps4Ip, port: Int(ftpPort) ?? 2121)
                         scanBusy = false
                     }
+                    await model.runCommands(hostKey: hostKey, ip: ps4Ip)
                     if await model.findJob(hostKey: hostKey) {
                         HostStore.current?.setDiscoveryActive(true)
                         var found = ""
@@ -1953,6 +1978,7 @@ struct GamesView: View {
     @State private var info = CsGamesInfo()
     @State private var loaded = false
     @State private var selectedId = ""
+    @State private var twoPlayerMsg = ""
 
     private var current: CsGame? { info.games.first { $0.id == selectedId } ?? info.games.first }
     private var rtl: LayoutDirection { csArabic ? .rightToLeft : .leftToRight }
@@ -2083,6 +2109,23 @@ struct GamesView: View {
             }
             .disabled(gate.remoteActive)
             .opacity(gate.remoteActive ? 0.5 : 1)
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                Task { twoPlayerMsg = await gate.requestTwoPlayer() }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "person.2.fill")
+                    Text(csT("Two players")).font(.system(size: 16, weight: .semibold))
+                }
+                .foregroundColor(.white)
+                .frame(maxWidth: .infinity)
+                .frame(height: 46)
+                .background(.ultraThinMaterial.opacity(0.7))
+                .clipShape(Capsule())
+            }
+            if !twoPlayerMsg.isEmpty {
+                Text(twoPlayerMsg).font(.footnote).foregroundColor(.white.opacity(0.85))
+            }
             HStack(spacing: 10) {
                 infoCard(csT("Status"), stateText)
                 infoCard(csT("Last played"), g.lastPlayed.count >= 10 ? String(g.lastPlayed.prefix(10)) : "—")
@@ -2786,6 +2829,7 @@ private let csAr: [String: String] = [
 ]
 
 private let csAr2: [String: String] = [
+    "Two players": "لاعبان", "Signal sent. The PS4 opens CloudStation-4 in a moment.": "أُرسلت الإشارة. سيفتح الـPS4 تطبيق CloudStation-4 بعد لحظة.", "Press Play first, then try again.": "اضغط «العب» أولاً ثم أعد المحاولة.",
     "Who's playing?": "من يلعب؟", "Add account": "إضافة حساب", "Switch account": "تبديل الحساب", "Remove from this phone": "إزالة من هذا الهاتف",
     "PS4 is on": "الـPS4 يعمل", "Another game is open now:": "لعبة أخرى مفتوحة الآن:", "Last played": "آخر لعب", "Game ID": "معرّف اللعبة",
     "Language": "اللغة",
