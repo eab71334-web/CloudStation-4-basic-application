@@ -132,12 +132,12 @@ final class CloudStationGate: ObservableObject {
     }
 
     private init() {
-        NotificationCenter.default.addObserver(forName: .GCControllerDidConnect, object: nil, queue: .main) { [weak self] _ in
-            self?.controllerConnected()
-        }
         isAuthorized = UserDefaults.standard.string(forKey: Self.tokenKey) != nil
         if isAuthorized {
             Task { await self.validateOnLaunch() }
+        }
+        NotificationCenter.default.addObserver(forName: .GCControllerDidConnect, object: nil, queue: .main) { [weak self] _ in
+            self?.controllerConnected()
         }
     }
 
