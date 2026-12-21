@@ -6,6 +6,7 @@ import Network
 import Security
 import SwiftUI
 import AVFoundation
+import GameController
 import Darwin
 import PhotosUI
 import CoreImage
@@ -119,7 +120,21 @@ final class CloudStationGate: ObservableObject {
         UIDevice.current.identifierForVendor?.uuidString ?? "ios-unknown"
     }
 
+    private var lastPadSignal = Date.distantPast
+
+    /// A Bluetooth / USB controller was connected to this phone during a stream: the CloudStation app on the PS4
+    /// opens and shows its "who's playing?" screen for the new player.
+    private func controllerConnected() {
+        guard remoteActive, UserDefaults.standard.object(forKey: "cs.autoOpenPS4") as? Bool ?? true,
+              Date().timeIntervalSince(lastPadSignal) > 15 else { return }
+        lastPadSignal = Date()
+        Task { _ = await self.requestTwoPlayer(event: "pad2") }
+    }
+
     private init() {
+        NotificationCenter.default.addObserver(forName: .GCControllerDidConnect, object: nil, queue: .main) { [weak self] _ in
+            self?.controllerConnected()
+        }
         isAuthorized = UserDefaults.standard.string(forKey: Self.tokenKey) != nil
         if isAuthorized {
             Task { await self.validateOnLaunch() }
@@ -445,8 +460,8 @@ final class CloudStationGate: ObservableObject {
     }
 
     /// "Two players": asks the PS4 (through the host phone) to open the CloudStation app. Returns a message for the screen.
-    func requestTwoPlayer() async -> String {
-        guard let (status, obj) = await request("/api/twoplayer") else { return csT("No connection") }
+    func requestTwoPlayer(event: String = "") async -> String {
+        guard let (status, obj) = await request("/api/twoplayer", body: event.isEmpty ? [:] : ["event": event]) else { return csT("No connection") }
         if status == 200 { return csT("Signal sent. The PS4 opens CloudStation-4 in a moment.") }
         if status == 409 { return csT("Press Play first, then try again.") }
         return (obj["error"] as? String) ?? "Error"
@@ -1418,9 +1433,15 @@ final class HostModeModel: ObservableObject {
               (resp as? HTTPURLResponse)?.statusCode == 200,
               let obj = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
               let cmds = obj["commands"] as? [String] else { return }
-        for c in cmds where c == "openApp" {
-            let r = await csAgentFetch(ip: ip, path: "/launch/BREW00791", max: 4000)
-            CsDiag.log("openApp -> " + (r.flatMap { String(data: $0, encoding: .utf8) } ?? "agent did not answer"))
+        for c in cmds {
+            if c == "openApp" {
+                let r = await csAgentFetch(ip: ip, path: "/launch/BREW00791", max: 4000)
+                CsDiag.log("openApp -> " + (r.flatMap { String(data: $0, encoding: .utf8) } ?? "agent did not answer"))
+            } else if c == "pad2" {
+                try? await Task.sleep(nanoseconds: 3_000_000_000)   // let the app come to the front first
+                let r = await csAgentFetch(ip: ip, path: "/event/pad2", max: 4000)
+                CsDiag.log("pad2 -> " + (r.flatMap { String(data: $0, encoding: .utf8) } ?? "agent did not answer"))
+            }
         }
     }
 
@@ -3129,7 +3150,7 @@ final class CsQrScannerController: UIViewController, AVCaptureMetadataOutputObje
 
 // MARK: - Send the CloudStation agent to the PS4 (GoldHEN BinLoader 9090 -> elfldr 9021)
 enum CsAgentSender {
-    static let base = "https://github.com/eab71334-web/CloudStation-4/releases/download/ps4-payload-v5/"
+    static let base = "https://github.com/eab71334-web/CloudStation-4/releases/download/ps4-payload-v6/"
 
     static func send(_ data: Data, ip: String, port: UInt16) async -> Bool {
         await withCheckedContinuation { cont in
