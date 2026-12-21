@@ -2095,7 +2095,16 @@ struct GamesView: View {
                 .foregroundColor(.white.opacity(0.8))
             Button {
                 UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                Task { await gate.startRemote() }
+                let idle = info.runningId.isEmpty
+                Task {
+                    await gate.startRemote()
+                    // PS4 shows the CloudStation screen by itself (not when a game is already running: it would pause it)
+                    let auto = UserDefaults.standard.object(forKey: "cs.autoOpenPS4") as? Bool ?? true
+                    if auto && idle && gate.remoteActive {
+                        try? await Task.sleep(nanoseconds: 3_000_000_000)
+                        twoPlayerMsg = await gate.requestTwoPlayer()
+                    }
+                }
             } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "play.fill")
@@ -2829,6 +2838,7 @@ private let csAr: [String: String] = [
 ]
 
 private let csAr2: [String: String] = [
+    "Open CloudStation on the PS4 automatically": "فتح CloudStation على الـPS4 تلقائياً", "When you press Play and no game is open": "عند الضغط على «العب» وعدم وجود لعبة مفتوحة",
     "Two players": "لاعبان", "Signal sent. The PS4 opens CloudStation-4 in a moment.": "أُرسلت الإشارة. سيفتح الـPS4 تطبيق CloudStation-4 بعد لحظة.", "Press Play first, then try again.": "اضغط «العب» أولاً ثم أعد المحاولة.",
     "Who's playing?": "من يلعب؟", "Add account": "إضافة حساب", "Switch account": "تبديل الحساب", "Remove from this phone": "إزالة من هذا الهاتف",
     "PS4 is on": "الـPS4 يعمل", "Another game is open now:": "لعبة أخرى مفتوحة الآن:", "Last played": "آخر لعب", "Game ID": "معرّف اللعبة",

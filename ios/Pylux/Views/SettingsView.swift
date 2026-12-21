@@ -367,6 +367,7 @@ struct SettingsView: View {
     /// CloudStation: app language ("ar" / "en") and sound mute; both also read outside SwiftUI.
     @AppStorage("cs.lang") private var csLang = "ar"
     @AppStorage("cs.audioMuted") private var csAudioMuted = false
+    @AppStorage("cs.autoOpenPS4") private var csAutoOpenPS4 = true
 
     var body: some View {
         Form {
@@ -446,6 +447,15 @@ struct SettingsView: View {
                 }
             }
             .onChange(of: prefs.lowQuality) { _ in prefs.save() }
+
+            Toggle(isOn: $csAutoOpenPS4) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(csT("Open CloudStation on the PS4 automatically"))
+                    Text(csT("When you press Play and no game is open"))
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+            }
 
             Button {
                 CloudStationGate.shared.openPicker()
