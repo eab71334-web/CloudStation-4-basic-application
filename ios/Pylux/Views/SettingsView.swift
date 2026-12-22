@@ -368,6 +368,7 @@ struct SettingsView: View {
     @AppStorage("cs.lang") private var csLang = "ar"
     @AppStorage("cs.audioMuted") private var csAudioMuted = false
     @AppStorage("cs.autoOpenPS4") private var csAutoOpenPS4 = true
+    @AppStorage("cs.orient") private var csOrient = "auto"
 
     var body: some View {
         Form {
@@ -456,6 +457,20 @@ struct SettingsView: View {
                         .foregroundColor(.secondary)
                 }
             }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text(csT("Screen orientation"))
+                Picker("", selection: $csOrient) {
+                    Text(csT("Automatic")).tag("auto")
+                    Text(csT("Portrait")).tag("portrait")
+                    Text(csT("Landscape")).tag("landscape")
+                }
+                .pickerStyle(.segmented)
+                Text(csT("Games always play in landscape"))
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+            .onChange(of: csOrient) { _ in AppOrientationLock.refreshFromSettings() }
 
             Button {
                 CloudStationGate.shared.openPicker()

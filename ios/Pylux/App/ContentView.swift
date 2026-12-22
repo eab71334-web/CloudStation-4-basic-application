@@ -35,7 +35,14 @@ struct ContentView: View {
                 .tabViewStyle(.page(indexDisplayMode: .never))
                 .id(csLang)
             }
-            .background(appBgColor)
+            .background(
+                ZStack {
+                    LinearGradient(colors: [Color(red: 0.03, green: 0.05, blue: 0.12), Color(red: 0.09, green: 0.07, blue: 0.25)],
+                                   startPoint: .top, endPoint: .bottom)
+                    Circle().fill(Color(red: 0.25, green: 0.4, blue: 1).opacity(0.10)).frame(width: 420).offset(x: 160, y: -240)
+                    Circle().fill(Color(red: 0.5, green: 0.25, blue: 0.9).opacity(0.10)).frame(width: 460).offset(x: -180, y: 320)
+                }.ignoresSafeArea()
+            )
             .preferredColorScheme(.dark)
             .onAppear {
                 let storedNpsso = SecureStore.shared.npsso
@@ -163,7 +170,7 @@ struct ContentView: View {
         }
         .padding(.horizontal, 12)
         .frame(height: 56)
-        .background(Color(red: 0.08, green: 0.08, blue: 0.12))
+        .background(Color.clear)
     }
 
     private func gamesModeButton(tab: Int) -> some View {

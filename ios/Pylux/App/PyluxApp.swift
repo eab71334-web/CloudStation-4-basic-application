@@ -2859,6 +2859,7 @@ private let csAr: [String: String] = [
 ]
 
 private let csAr2: [String: String] = [
+    "Screen orientation": "اتجاه الشاشة", "Portrait": "طولي", "Landscape": "عرضي", "Games always play in landscape": "اللعب يكون دائماً بالعرض",
     "Open CloudStation on the PS4 automatically": "فتح CloudStation على الـPS4 تلقائياً", "When you press Play and no game is open": "عند الضغط على «العب» وعدم وجود لعبة مفتوحة",
     "Two players": "لاعبان", "Signal sent. The PS4 opens CloudStation-4 in a moment.": "أُرسلت الإشارة. سيفتح الـPS4 تطبيق CloudStation-4 بعد لحظة.", "Press Play first, then try again.": "اضغط «العب» أولاً ثم أعد المحاولة.",
     "Who's playing?": "من يلعب؟", "Add account": "إضافة حساب", "Switch account": "تبديل الحساب", "Remove from this phone": "إزالة من هذا الهاتف",

@@ -5,7 +5,16 @@ import UIKit
 /// Drives `UIApplicationDelegate.application(_:supportedInterfaceOrientationsFor:)` so streaming can
 /// match Android `userLandscape`. `requestGeometryUpdate` alone is often ignored under SwiftUI hosting controllers.
 enum AppOrientationLock {
+    /// True while a stream is on screen (always landscape then).
+    private static var streaming = false
+
     private static func normalMask() -> UIInterfaceOrientationMask {
+        // CloudStation: the user can lock the menus to portrait or landscape ("cs.orient").
+        switch UserDefaults.standard.string(forKey: "cs.orient") ?? "auto" {
+        case "portrait": return .portrait
+        case "landscape": return .landscape
+        default: break
+        }
         var m: UIInterfaceOrientationMask = [.portrait, .landscapeLeft, .landscapeRight]
         if UIDevice.current.userInterfaceIdiom == .pad {
             m.insert(.portraitUpsideDown)
@@ -16,11 +25,20 @@ enum AppOrientationLock {
     static var maskForAppDelegate: UIInterfaceOrientationMask = normalMask()
 
     static func lockLandscapeForStream() {
+        streaming = true
         maskForAppDelegate = .landscape
         apply()
     }
 
     static func unlockAfterStream() {
+        streaming = false
+        maskForAppDelegate = normalMask()
+        apply()
+    }
+
+    /// Called when the user changes the orientation lock in Settings.
+    static func refreshFromSettings() {
+        if streaming { return }
         maskForAppDelegate = normalMask()
         apply()
     }

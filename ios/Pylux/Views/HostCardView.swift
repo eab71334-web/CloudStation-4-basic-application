@@ -20,9 +20,10 @@ struct HostCardView: View {
             }
         }
         .buttonStyle(.plain)
-        .background(Color(.systemBackground))
-        .clipShape(RoundedRectangle(cornerRadius: 16))
-        .shadow(color: .black.opacity(0.15), radius: 4, y: 2)
+        .background(Color.white.opacity(0.07))
+        .clipShape(RoundedRectangle(cornerRadius: 26))
+        .overlay(RoundedRectangle(cornerRadius: 26).strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
+        .shadow(color: .black.opacity(0.35), radius: 10, y: 4)
         .padding(.horizontal, 16)
         .padding(.top, 12)
         .padding(.bottom, 4)
@@ -50,8 +51,8 @@ struct HostCardView: View {
             // Gradient matching Android's console_card_header_gradient
             LinearGradient(
                 colors: host.isPS5
-                    ? [Color(red: 0.05, green: 0.15, blue: 0.35), Color(red: 0.1, green: 0.25, blue: 0.55)]
-                    : [Color(red: 0.15, green: 0.1, blue: 0.35), Color(red: 0.3, green: 0.15, blue: 0.5)],
+                    ? [Color(red: 0.05, green: 0.2, blue: 0.5), Color(red: 0.1, green: 0.4, blue: 0.9)]
+                    : [Color(red: 0.12, green: 0.18, blue: 0.5), Color(red: 0.35, green: 0.25, blue: 0.85)],
                 startPoint: .leading,
                 endPoint: .trailing
             )
@@ -139,8 +140,8 @@ struct HostCardView: View {
                     .padding(.bottom, 12)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(
-                        RoundedRectangle(cornerRadius: 8)
-                            .fill(Color(.systemGray6))
+                        RoundedRectangle(cornerRadius: 14)
+                            .fill(Color.white.opacity(0.07))
                     )
                     .padding(.top, 12)
             }
