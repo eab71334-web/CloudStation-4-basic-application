@@ -110,6 +110,11 @@ jobs:
               const val SERVER = "https://cloudstation-server.onrender.com"
               private const val PREFS = "cloudstation"
               private const val KEY_TOKEN = "token"
+              private const val KEY_PROFILES = "profiles"
+
+              /** The "who is playing?" screen is shown once per app start. */
+              @Volatile
+              var pickerShown: Boolean = false
 
               private val main = Handler(Looper.getMainLooper())
 
@@ -140,6 +145,11 @@ jobs:
                           if (!isAuthorized(activity)) {
                               activity.startActivity(Intent(activity, CodeGateActivity::class.java))
                               activity.finish()
+                              return
+                          }
+                          if (activity.javaClass.simpleName == "MainActivity" && !pickerShown && !CloudStationRemote.pendingPlay && profiles(activity).isNotEmpty()) {
+                              pickerShown = true
+                              activity.startActivity(Intent(activity, ProfilePickerActivity::class.java))
                           }
                       }
 
@@ -170,6 +180,45 @@ jobs:
               fun isAuthorized(ctx: Context): Boolean = prefs(ctx).getString(KEY_TOKEN, null) != null
 
               private fun token(ctx: Context): String? = prefs(ctx).getString(KEY_TOKEN, null)
+
+              fun currentToken(ctx: Context): String? = prefs(ctx).getString(KEY_TOKEN, null)
+
+              /** Accounts saved on this phone: (name, token). */
+              fun profiles(ctx: Context): List<Pair<String, String>> {
+                  val out = ArrayList<Pair<String, String>>()
+                  try {
+                      val a = org.json.JSONArray(prefs(ctx).getString(KEY_PROFILES, "[]"))
+                      for (i in 0 until a.length()) {
+                          val o = a.getJSONObject(i)
+                          out.add(Pair(o.optString("name", ""), o.optString("token", "")))
+                      }
+                  } catch (e: Exception) {
+                  }
+                  return out
+              }
+
+              private fun writeProfiles(ctx: Context, list: List<Pair<String, String>>) {
+                  val a = org.json.JSONArray()
+                  for (p in list) a.put(JSONObject().put("name", p.first).put("token", p.second))
+                  prefs(ctx).edit().putString(KEY_PROFILES, a.toString()).apply()
+              }
+
+              fun saveProfile(ctx: Context, name: String, token: String?) {
+                  if (token == null || name.isEmpty()) return
+                  writeProfiles(ctx, profiles(ctx).filter { it.second != token } + Pair(name, token))
+              }
+
+              fun removeProfile(ctx: Context, token: String) {
+                  writeProfiles(ctx, profiles(ctx).filter { it.second != token })
+              }
+
+              /** Plays as another saved account. */
+              fun selectProfile(ctx: Context, token: String) {
+                  if (currentToken(ctx) == token) return
+                  endSession()
+                  prefs(ctx).edit().putString(KEY_TOKEN, token).apply()
+                  muted = false
+              }
 
               private fun deviceId(ctx: Context): String =
                   Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ANDROID_ID) ?: "android-unknown"
@@ -218,6 +267,9 @@ jobs:
                       } else if (r.first == 200 && r.second.has("token")) {
                           prefs(ctx).edit().putString(KEY_TOKEN, r.second.getString("token")).apply()
                           muted = r.second.optBoolean("muted", false)
+                          // learn the account name for the "who is playing?" screen
+                          val me = request(ctx, "/api/me", "GET", null, true)
+                          if (me != null && me.first == 200) saveProfile(ctx, me.second.optString("name", ""), r.second.getString("token"))
                           null
                       } else {
                           r.second.optString("error", "Error")
@@ -306,7 +358,10 @@ jobs:
                           revoke(ctx, r.second.optString("error"))
                           return
                       }
-                      if (r.first == 200) muted = r.second.optBoolean("muted", false)
+                      if (r.first == 200) {
+                          muted = r.second.optBoolean("muted", false)
+                          saveProfile(ctx, r.second.optString("name", ""), currentToken(ctx))
+                      }
                   }
               }
 
@@ -315,6 +370,7 @@ jobs:
                   generation++
                   sessionId = -1
                   streaming = false
+                  currentToken(ctx)?.let { removeProfile(ctx, it) }
                   prefs(ctx).edit().remove(KEY_TOKEN).apply()
                   val msg = if (error == "banned") "Your access was suspended" else "Access removed"
                   main.post {
@@ -455,7 +511,146 @@ jobs:
           }
           '''
 
-          for name, text in (("CloudStationGate.kt", GATE), ("CloudStationInit.kt", INIT), ("CodeGateActivity.kt", ACT)):
+
+          PICKER = r'''package com.pylux.stream.cloudstation
+
+          import android.app.Activity
+          import android.app.AlertDialog
+          import android.content.Intent
+          import android.graphics.Color
+          import android.graphics.Typeface
+          import android.graphics.drawable.GradientDrawable
+          import android.os.Bundle
+          import android.view.Gravity
+          import android.view.ViewGroup
+          import android.widget.GridLayout
+          import android.widget.LinearLayout
+          import android.widget.TextView
+
+          /** PS5-style "Who's playing?": the accounts saved on this phone, tap one to play as it. */
+          class ProfilePickerActivity : Activity() {
+              private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  CsL.load(this)
+                  val root = LinearLayout(this)
+                  root.orientation = LinearLayout.VERTICAL
+                  root.gravity = Gravity.CENTER
+                  root.setBackgroundColor(Color.rgb(2, 9, 23))
+                  root.setPadding(dp(20), dp(40), dp(20), dp(24))
+
+                  val brand = TextView(this)
+                  brand.text = "CloudStation-4"
+                  brand.textSize = 16f
+                  brand.setTextColor(Color.rgb(0, 160, 228))
+                  brand.typeface = Typeface.DEFAULT_BOLD
+                  brand.gravity = Gravity.CENTER
+                  root.addView(brand)
+
+                  val title = TextView(this)
+                  title.text = CsL.t("Who's playing?")
+                  title.textSize = 30f
+                  title.typeface = Typeface.DEFAULT_BOLD
+                  title.setTextColor(Color.WHITE)
+                  title.gravity = Gravity.CENTER
+                  val tl = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                  tl.topMargin = dp(8)
+                  tl.bottomMargin = dp(28)
+                  root.addView(title, tl)
+
+                  val grid = GridLayout(this)
+                  grid.columnCount = 3
+                  val cur = CloudStationGate.currentToken(this)
+                  val palette = intArrayOf(0xFF00A0E6.toInt(), 0xFFF07332.toInt(), 0xFF64C864.toInt(), 0xFFB473F0.toInt(), 0xFFF0BE32.toInt())
+                  for (p in CloudStationGate.profiles(this)) {
+                      grid.addView(tile(if (p.first.isEmpty()) "?" else p.first, palette[(p.first.firstOrNull()?.code ?: 0) % 5], p.second == cur) {
+                          if (p.second != cur) {
+                              CloudStationGate.selectProfile(this, p.second)
+                              val launch = packageManager.getLaunchIntentForPackage(packageName)
+                              if (launch != null) {
+                                  launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                                  startActivity(launch)
+                              }
+                          }
+                          finish()
+                      }.also { v ->
+                          v.setOnLongClickListener {
+                              AlertDialog.Builder(this).setTitle(p.first).setPositiveButton(CsL.t("Remove from this phone")) { _, _ ->
+                                  CloudStationGate.removeProfile(this, p.second)
+                                  recreate()
+                              }.setNegativeButton(CsL.t("Back"), null).show()
+                              true
+                          }
+                      })
+                  }
+                  grid.addView(tile("+", 0xFF1C2638.toInt(), false) {
+                      startActivity(Intent(this, CodeGateActivity::class.java).putExtra("add", true))
+                      finish()
+                  }, GridLayout.LayoutParams().also { it.width = dp(104) })
+                  root.addView(grid, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+                  val add = TextView(this)
+                  add.text = CsL.t("Add account")
+                  add.setTextColor(Color.GRAY)
+                  add.textSize = 13f
+                  add.gravity = Gravity.CENTER
+                  val al = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                  al.topMargin = dp(18)
+                  root.addView(add, al)
+                  if (CsL.ar) root.layoutDirection = android.view.View.LAYOUT_DIRECTION_RTL
+                  setContentView(root)
+              }
+
+              private fun tile(name: String, color: Int, current: Boolean, click: () -> Unit): LinearLayout {
+                  val box = LinearLayout(this)
+                  box.orientation = LinearLayout.VERTICAL
+                  box.gravity = Gravity.CENTER_HORIZONTAL
+                  box.setPadding(dp(10), dp(8), dp(10), dp(8))
+                  val circle = TextView(this)
+                  circle.text = name.take(1).uppercase()
+                  circle.textSize = 34f
+                  circle.typeface = Typeface.DEFAULT_BOLD
+                  circle.setTextColor(Color.WHITE)
+                  circle.gravity = Gravity.CENTER
+                  val bg = GradientDrawable()
+                  bg.shape = GradientDrawable.OVAL
+                  bg.setColor(color)
+                  if (current) bg.setStroke(dp(4), Color.WHITE)
+                  circle.background = bg
+                  box.addView(circle, LinearLayout.LayoutParams(dp(84), dp(84)))
+                  val label = TextView(this)
+                  label.text = if (name == "+") "" else name
+                  label.setTextColor(if (current) Color.WHITE else Color.LTGRAY)
+                  label.textSize = 14f
+                  label.maxLines = 1
+                  label.gravity = Gravity.CENTER
+                  label.ellipsize = android.text.TextUtils.TruncateAt.END
+                  val ll = LinearLayout.LayoutParams(dp(84), ViewGroup.LayoutParams.WRAP_CONTENT)
+                  ll.topMargin = dp(8)
+                  box.addView(label, ll)
+                  box.setOnClickListener { click() }
+                  return box
+              }
+          }
+
+          /** Talks to the CloudStation agent on the PS4 (port 8765) with a plain socket. Returns the raw reply or null. */
+          fun csAgentGet(ip: String, path: String): String? {
+              return try {
+                  val sock = java.net.Socket()
+                  sock.connect(java.net.InetSocketAddress(ip, 8765), 3000)
+                  sock.soTimeout = 4000
+                  sock.getOutputStream().write(("GET " + path + " HTTP/1.0\r\nHost: " + ip + "\r\n\r\n").toByteArray())
+                  sock.getOutputStream().flush()
+                  val txt = sock.getInputStream().readBytes().toString(Charsets.UTF_8)
+                  sock.close()
+                  txt
+              } catch (e: Exception) {
+                  null
+              }
+          }
+          '''
+
+          for name, text in (("CloudStationGate.kt", GATE), ("CloudStationInit.kt", INIT), ("CodeGateActivity.kt", ACT), ("ProfilePickerActivity.kt", PICKER)):
               open(os.path.join(src_dir, name), "w", encoding="utf-8").write(text)
               print("wrote", name)
 
@@ -471,6 +666,10 @@ jobs:
                   '            android:exported="false" />\n'
                   '        <activity\n'
                   '            android:name="com.pylux.stream.cloudstation.CodeGateActivity"\n'
+                  '            android:exported="false"\n'
+                  '            android:theme="@android:style/Theme.Material.NoActionBar" />\n'
+                  '        <activity\n'
+                  '            android:name="com.pylux.stream.cloudstation.ProfilePickerActivity"\n'
                   '            android:exported="false"\n'
                   '            android:theme="@android:style/Theme.Material.NoActionBar" />\n'
               )
@@ -974,9 +1173,11 @@ jobs:
           import android.app.Activity
           import android.content.Context
           import android.content.Intent
+          import android.hardware.input.InputManager
           import android.os.Handler
           import android.os.Looper
           import android.util.Log
+          import android.view.InputDevice
           import android.view.Gravity
           import android.view.View
           import android.view.ViewGroup
@@ -1080,6 +1281,7 @@ jobs:
                       }
                       proxy = p
                       active = true
+                      main.post { watchPads(app) }
                       val ok = try {
                           addConsole(app, c.second)
                           true
@@ -1117,11 +1319,68 @@ jobs:
                   }
               }
 
+              private var padListener: InputManager.InputDeviceListener? = null
+              private var lastPad = 0L
+
+              /** Tells the server to open CloudStation on the PS4; event "pad2" also shows "Who's playing?" there. */
+              fun twoPlayer(ctx: Context, event: String?, done: (String) -> Unit) {
+                  val app = ctx.applicationContext
+                  Thread {
+                      val body = JSONObject()
+                      if (event != null) body.put("event", event)
+                      val r = CloudStationGate.request(app, "/api/twoplayer", "POST", body, true)
+                      val m = when {
+                          r == null -> "No connection"
+                          r.first == 200 -> "Signal sent. The PS4 opens CloudStation-4 in a moment."
+                          r.first == 409 -> "Press Play first, then try again."
+                          else -> "Error"
+                      }
+                      Handler(Looper.getMainLooper()).post { done(m) }
+                  }.start()
+              }
+
+              /** A game controller connecting to this phone during a stream shows "Who's playing?" on the PS4. */
+              private fun watchPads(app: Context) {
+                  try {
+                      val im = app.getSystemService(Context.INPUT_SERVICE) as InputManager
+                      padListener?.let { im.unregisterInputDeviceListener(it) }
+                      val l = object : InputManager.InputDeviceListener {
+                          override fun onInputDeviceAdded(deviceId: Int) {
+                              val d = InputDevice.getDevice(deviceId) ?: return
+                              val src = d.sources
+                              val isPad = (src and InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD || (src and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
+                              if (!isPad || !active) return
+                              val t = System.currentTimeMillis()
+                              if (t - lastPad < 20000) return
+                              lastPad = t
+                              twoPlayer(app, "pad2") { }
+                          }
+
+                          override fun onInputDeviceRemoved(deviceId: Int) {}
+                          override fun onInputDeviceChanged(deviceId: Int) {}
+                      }
+                      padListener = l
+                      im.registerInputDeviceListener(l, Handler(Looper.getMainLooper()))
+                  } catch (e: Exception) {
+                      Log.e("CloudStation", "watchPads failed", e)
+                  }
+              }
+
+              private fun unwatchPads(app: Context) {
+                  try {
+                      val im = app.getSystemService(Context.INPUT_SERVICE) as InputManager
+                      padListener?.let { im.unregisterInputDeviceListener(it) }
+                  } catch (e: Exception) {
+                  }
+                  padListener = null
+              }
+
               fun stopRemote(ctx: Context) {
                   val app = ctx.applicationContext
                   proxy?.stop()
                   proxy = null
                   active = false
+                  unwatchPads(app)
                   Thread { removeConsole(app) }.start()
               }
 
@@ -1129,6 +1388,7 @@ jobs:
                   proxy?.stop()
                   proxy = null
                   active = false
+                  unwatchPads(app)
                   Thread { removeConsole(app) }.start()
                   if (reason == "access revoked") {
                       CloudStationGate.revoke(app, "banned")
@@ -2085,6 +2345,31 @@ jobs:
                                   }
                               }.start()
                           }
+                          if (key.isNotEmpty()) {
+                              val ps4Ip = ipInput.text.toString().trim()
+                              Thread {
+                                  try {
+                                      val c = java.net.URL(CloudStationGate.SERVER + "/host/commands").openConnection() as java.net.HttpURLConnection
+                                      c.connectTimeout = 30000
+                                      c.readTimeout = 30000
+                                      c.setRequestProperty("x-host-key", key)
+                                      if (c.responseCode == 200) {
+                                          val arr = org.json.JSONObject(c.inputStream.bufferedReader().readText()).optJSONArray("commands")
+                                          if (arr != null && arr.length() > 0 && ps4Ip.isNotEmpty()) {
+                                              val cmds = ArrayList<String>()
+                                              for (k in 0 until arr.length()) cmds.add(arr.optString(k))
+                                              if (cmds.contains("openApp")) csAgentGet(ps4Ip, "/launch/BREW00791")
+                                              if (cmds.contains("pad2")) {
+                                                  Thread.sleep(3000)
+                                                  csAgentGet(ps4Ip, "/event/pad2")
+                                              }
+                                          }
+                                      }
+                                      c.disconnect()
+                                  } catch (e: Exception) {
+                                  }
+                              }.start()
+                          }
                           jobHandler.postDelayed(this, 5000)
                       }
                   }
@@ -2545,6 +2830,7 @@ jobs:
           import android.widget.TextView
           import android.widget.Toast
           import androidx.recyclerview.widget.GridLayoutManager
+          import androidx.recyclerview.widget.LinearLayoutManager
           import androidx.recyclerview.widget.RecyclerView
           import coil.load
           import com.pylux.stream.R
@@ -2616,14 +2902,21 @@ jobs:
               }
           }
 
-          /** The owner's PS4 games with cover, name and title id. */
+          /** The owner's PS4 games in a PS5-style launcher: the selected game's artwork fills the background. */
           class GamesActivity : Activity() {
               private val main = Handler(Looper.getMainLooper())
               private val games = ArrayList<JSONObject>()
               private var running: JSONObject? = null
               private var ps4 = "unknown"
+              private var sel = 0
+              private lateinit var bg: ImageView
               private lateinit var info: TextView
               private lateinit var empty: TextView
+              private lateinit var gameName: TextView
+              private lateinit var gameId: TextView
+              private lateinit var note: TextView
+              private lateinit var detail: LinearLayout
+              private lateinit var list: RecyclerView
               private lateinit var adapter: Adapter
 
               private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
@@ -2637,6 +2930,11 @@ jobs:
                   return "https://store.playstation.com/store/api/chihiro/00_09_000/titlecontainer/US/en/999/" + (if (id.contains("_")) id else id + "_00") + "/image"
               }
 
+              private fun artOf(g: JSONObject): String {
+                  val a = g.optString("art", "")
+                  return if (a.startsWith("http")) a else coverOf(g)
+              }
+
               private fun round(v: View, r: Int) {
                   v.outlineProvider = object : ViewOutlineProvider() {
                       override fun getOutline(view: View, outline: android.graphics.Outline) {
@@ -2646,31 +2944,46 @@ jobs:
                   v.clipToOutline = true
               }
 
+              private fun pill(color: Int): GradientDrawable {
+                  val d = GradientDrawable()
+                  d.cornerRadius = dp(28).toFloat()
+                  d.setColor(color)
+                  return d
+              }
+
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
                   CsL.load(this)
+                  val frame = FrameLayout(this)
+                  frame.setBackgroundColor(Color.rgb(2, 9, 23))
+                  bg = ImageView(this)
+                  bg.scaleType = ImageView.ScaleType.CENTER_CROP
+                  frame.addView(bg, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+                  val scrim = View(this)
+                  scrim.background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0x99020917.toInt(), 0x55020917, 0xE6020917.toInt()))
+                  frame.addView(scrim, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+
                   val root = LinearLayout(this)
                   root.orientation = LinearLayout.VERTICAL
-                  root.setBackgroundColor(Color.rgb(2, 9, 23))
-                  root.setPadding(dp(14), dp(44), dp(14), 0)
+                  root.setPadding(dp(16), dp(40), dp(16), dp(20))
 
                   val head = LinearLayout(this)
                   head.orientation = LinearLayout.HORIZONTAL
                   head.gravity = Gravity.CENTER_VERTICAL
                   val icon = ImageView(this)
                   icon.setImageDrawable(GamepadsDrawable(Color.rgb(0, 160, 228)))
-                  head.addView(icon, LinearLayout.LayoutParams(dp(56), dp(38)))
+                  head.addView(icon, LinearLayout.LayoutParams(dp(48), dp(32)))
                   val titles = LinearLayout(this)
                   titles.orientation = LinearLayout.VERTICAL
                   val title = TextView(this)
                   title.text = CsL.t("Games")
-                  title.textSize = 26f
+                  title.textSize = 22f
                   title.typeface = Typeface.DEFAULT_BOLD
                   title.setTextColor(Color.WHITE)
                   titles.addView(title)
                   info = TextView(this)
-                  info.textSize = 13f
-                  info.setTextColor(Color.GRAY)
+                  info.textSize = 12f
+                  info.setTextColor(Color.LTGRAY)
                   titles.addView(info)
                   val tlp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                   tlp.marginStart = dp(10)
@@ -2679,31 +2992,116 @@ jobs:
                   close.text = CsL.t("Close")
                   close.isAllCaps = false
                   close.setTextColor(Color.WHITE)
-                  val cb = GradientDrawable()
-                  cb.cornerRadius = dp(20).toFloat()
-                  cb.setColor(0xFF1C2638.toInt())
-                  close.background = cb
+                  close.background = pill(0x661C2638)
                   close.setOnClickListener { finish() }
                   head.addView(close, LinearLayout.LayoutParams(dp(84), dp(40)))
                   root.addView(head, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
-                  val frame = FrameLayout(this)
-                  val list = RecyclerView(this)
-                  list.layoutManager = GridLayoutManager(this, 2)
+                  list = RecyclerView(this)
+                  list.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
                   adapter = Adapter()
                   list.adapter = adapter
                   list.clipToPadding = false
-                  list.setPadding(0, dp(14), 0, dp(24))
-                  frame.addView(list, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+                  list.setPadding(dp(4), dp(18), dp(4), dp(4))
+                  root.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(150)))
+
                   empty = TextView(this)
                   empty.setTextColor(Color.LTGRAY)
                   empty.textSize = 16f
                   empty.gravity = Gravity.CENTER
                   empty.text = CsL.t("Loading...")
-                  frame.addView(empty, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-                  root.addView(frame, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-                  setContentView(root)
+                  root.addView(empty, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+
+                  detail = LinearLayout(this)
+                  detail.orientation = LinearLayout.VERTICAL
+                  detail.visibility = View.GONE
+                  gameName = TextView(this)
+                  gameName.textSize = 28f
+                  gameName.typeface = Typeface.DEFAULT_BOLD
+                  gameName.setTextColor(Color.WHITE)
+                  gameName.maxLines = 2
+                  detail.addView(gameName)
+                  gameId = TextView(this)
+                  gameId.textSize = 14f
+                  gameId.setTextColor(Color.rgb(160, 190, 255))
+                  detail.addView(gameId)
+                  note = TextView(this)
+                  note.textSize = 13f
+                  note.setTextColor(Color.LTGRAY)
+                  val nlp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                  nlp.topMargin = dp(10)
+                  detail.addView(note, nlp)
+
+                  val play = Button(this)
+                  play.text = CsL.t("Play")
+                  play.textSize = 18f
+                  play.isAllCaps = false
+                  play.setTextColor(Color.rgb(20, 30, 60))
+                  play.typeface = Typeface.DEFAULT_BOLD
+                  play.background = pill(0xFFFFFFFF.toInt())
+                  play.setOnClickListener { playSelected() }
+                  val plp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56))
+                  plp.topMargin = dp(16)
+                  detail.addView(play, plp)
+
+                  val two = Button(this)
+                  two.text = CsL.t("Two players")
+                  two.isAllCaps = false
+                  two.setTextColor(Color.WHITE)
+                  two.background = pill(0x66FFFFFF)
+                  two.setOnClickListener {
+                      CloudStationRemote.twoPlayer(this, null) { m -> Toast.makeText(this, CsL.t(m), Toast.LENGTH_LONG).show() }
+                  }
+                  val tlp2 = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48))
+                  tlp2.topMargin = dp(10)
+                  detail.addView(two, tlp2)
+
+                  val acc = Button(this)
+                  acc.text = CsL.t("Switch account")
+                  acc.isAllCaps = false
+                  acc.setTextColor(Color.LTGRAY)
+                  acc.setBackgroundColor(Color.TRANSPARENT)
+                  acc.setOnClickListener { startActivity(Intent(this, ProfilePickerActivity::class.java)) }
+                  detail.addView(acc, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44)))
+                  root.addView(detail, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+                  frame.addView(root, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+                  setContentView(frame)
                   load()
+              }
+
+              private fun playSelected() {
+                  if (CloudStationRemote.active) {
+                      Toast.makeText(this, CsL.t("Already connected"), Toast.LENGTH_SHORT).show()
+                      return
+                  }
+                  val noGameOpen = (running?.optString("name", "") ?: "").isEmpty()
+                  finish()
+                  CloudStationRemote.startRemote(this) { m -> Toast.makeText(applicationContext, m, Toast.LENGTH_LONG).show() }
+                  // like on iPhone: with no game open, the PS4 opens the CloudStation screen
+                  if (noGameOpen) CloudStationRemote.twoPlayer(this, null) { }
+              }
+
+              private fun select(i: Int) {
+                  if (i < 0 || i >= games.size) return
+                  sel = i
+                  adapter.notifyDataSetChanged()
+                  list.smoothScrollToPosition(i)
+                  val g = games[i]
+                  gameName.text = g.optString("name", "")
+                  gameId.text = cusa(g.optString("titleId", ""))
+                  val runId = running?.optString("titleId", "") ?: ""
+                  val runName = running?.optString("name", "") ?: ""
+                  val same = runId.isNotEmpty() && cusa(runId) == cusa(g.optString("titleId", ""))
+                  note.text = when {
+                      same -> "This game is open on the PS4 now. You will join it."
+                      runName.isNotEmpty() -> "Another game is open now: " + runName + ". You will join it; pick this one from the PS4 home."
+                      else -> "The PS4 home opens, then pick this game."
+                  }
+                  bg.load(artOf(g)) {
+                      crossfade(true)
+                      error(R.drawable.pylux_logo)
+                  }
               }
 
               private fun load() {
@@ -2731,155 +3129,47 @@ jobs:
                           val now = running?.optString("name", "") ?: ""
                           info.text = if (now.isNotEmpty()) state + "  •  Playing: " + now else state
                           empty.visibility = if (games.isEmpty()) View.VISIBLE else View.GONE
+                          detail.visibility = if (games.isEmpty()) View.GONE else View.VISIBLE
                           empty.text = if (ps4 == "offline") "The PS4 host is offline right now" else "No games yet.\nThe owner has to link a PSN account on the host phone."
                           adapter.notifyDataSetChanged()
+                          if (games.isNotEmpty()) select(0)
                       }
                   }.start()
               }
 
-              private inner class Holder(val card: LinearLayout, val cover: ImageView, val name: TextView, val id: TextView) : RecyclerView.ViewHolder(card)
+              private inner class Holder(val slot: FrameLayout, val cover: ImageView) : RecyclerView.ViewHolder(slot)
 
               private inner class Adapter : RecyclerView.Adapter<Holder>() {
                   override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
-                      val card = LinearLayout(this@GamesActivity)
-                      card.orientation = LinearLayout.VERTICAL
-                      val bg = GradientDrawable()
-                      bg.cornerRadius = dp(16).toFloat()
-                      bg.setColor(0xFF0F1B30.toInt())
-                      card.background = bg
-                      round(card, 16)
-                      val lp = RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                      lp.setMargins(dp(6), dp(6), dp(6), dp(6))
-                      card.layoutParams = lp
+                      val slot = FrameLayout(this@GamesActivity)
+                      slot.layoutParams = RecyclerView.LayoutParams(dp(128), dp(128))
                       val cover = ImageView(this@GamesActivity)
                       cover.scaleType = ImageView.ScaleType.CENTER_CROP
-                      cover.setBackgroundColor(0xFF16243D.toInt())
-                      val w = (resources.displayMetrics.widthPixels - dp(14 * 2 + 12 * 2)) / 2
-                      card.addView(cover, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, w))
-                      val name = TextView(this@GamesActivity)
-                      name.setTextColor(Color.WHITE)
-                      name.textSize = 14f
-                      name.typeface = Typeface.DEFAULT_BOLD
-                      name.maxLines = 2
-                      name.ellipsize = android.text.TextUtils.TruncateAt.END
-                      name.minLines = 2
-                      name.setPadding(dp(10), dp(8), dp(10), 0)
-                      card.addView(name)
-                      val id = TextView(this@GamesActivity)
-                      id.setTextColor(Color.rgb(0, 160, 228))
-                      id.textSize = 12f
-                      id.setPadding(dp(10), dp(2), dp(10), dp(10))
-                      card.addView(id)
-                      return Holder(card, cover, name, id)
+                      round(cover, 20)
+                      slot.addView(cover, FrameLayout.LayoutParams(dp(92), dp(92), Gravity.CENTER))
+                      return Holder(slot, cover)
                   }
 
                   override fun getItemCount(): Int = games.size
 
                   override fun onBindViewHolder(h: Holder, position: Int) {
                       val g = games[position]
-                      h.name.text = g.optString("name", "")
-                      h.id.text = cusa(g.optString("titleId", ""))
+                      val on = position == sel
+                      val size = if (on) dp(122) else dp(92)
+                      val lp = FrameLayout.LayoutParams(size, size, Gravity.CENTER)
+                      h.cover.layoutParams = lp
+                      val ring = GradientDrawable()
+                      ring.cornerRadius = dp(20).toFloat()
+                      ring.setColor(0xFF16243D.toInt())
+                      if (on) ring.setStroke(dp(3), Color.WHITE)
+                      h.cover.background = ring
+                      h.cover.setPadding(if (on) dp(3) else 0, if (on) dp(3) else 0, if (on) dp(3) else 0, if (on) dp(3) else 0)
                       h.cover.load(coverOf(g)) {
                           placeholder(R.drawable.pylux_logo)
                           error(R.drawable.pylux_logo)
                       }
-                      h.card.setOnClickListener { details(g) }
+                      h.slot.setOnClickListener { select(h.adapterPosition) }
                   }
-              }
-
-              private fun details(g: JSONObject) {
-                  val d = Dialog(this, android.R.style.Theme_Material_NoActionBar)
-                  d.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.rgb(2, 9, 23)))
-                  val page = LinearLayout(this)
-                  page.orientation = LinearLayout.VERTICAL
-                  page.gravity = Gravity.CENTER_HORIZONTAL
-                  page.setPadding(dp(24), dp(48), dp(24), dp(24))
-
-                  val cover = ImageView(this)
-                  cover.scaleType = ImageView.ScaleType.CENTER_CROP
-                  cover.setBackgroundColor(0xFF16243D.toInt())
-                  round(cover, 24)
-                  page.addView(cover, LinearLayout.LayoutParams(dp(260), dp(260)))
-                  cover.load(coverOf(g)) {
-                      placeholder(R.drawable.pylux_logo)
-                      error(R.drawable.pylux_logo)
-                  }
-
-                  val name = TextView(this)
-                  name.text = g.optString("name", "")
-                  name.textSize = 24f
-                  name.typeface = Typeface.DEFAULT_BOLD
-                  name.setTextColor(Color.WHITE)
-                  name.gravity = Gravity.CENTER
-                  val nlp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                  nlp.topMargin = dp(22)
-                  page.addView(name, nlp)
-
-                  val id = TextView(this)
-                  id.text = cusa(g.optString("titleId", ""))
-                  id.textSize = 15f
-                  id.setTextColor(Color.rgb(0, 160, 228))
-                  id.gravity = Gravity.CENTER
-                  page.addView(id, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-
-                  val last = g.optString("lastPlayed", "")
-                  if (last.length >= 10) {
-                      val l = TextView(this)
-                      l.text = CsL.t("Last played ") + last.substring(0, 10)
-                      l.setTextColor(Color.GRAY)
-                      l.textSize = 13f
-                      l.gravity = Gravity.CENTER
-                      page.addView(l, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-                  }
-
-                  val runId = running?.optString("titleId", "") ?: ""
-                  val runName = running?.optString("name", "") ?: ""
-                  val same = runId.isNotEmpty() && cusa(runId) == cusa(g.optString("titleId", ""))
-                  val note = TextView(this)
-                  note.setTextColor(Color.LTGRAY)
-                  note.textSize = 13f
-                  note.gravity = Gravity.CENTER
-                  note.text = when {
-                      same -> "This game is open on the PS4 now. You will join it."
-                      runName.isNotEmpty() -> "Another game is open now: " + runName + ". You will join it; pick this one from the PS4 home."
-                      else -> "The PS4 home opens, then pick this game."
-                  }
-                  val nt = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                  nt.topMargin = dp(18)
-                  page.addView(note, nt)
-
-                  val play = Button(this)
-                  play.text = CsL.t("Play")
-                  play.textSize = 18f
-                  play.isAllCaps = false
-                  play.setTextColor(Color.WHITE)
-                  val pb = GradientDrawable()
-                  pb.cornerRadius = dp(28).toFloat()
-                  pb.setColor(0xFF009FE3.toInt())
-                  play.background = pb
-                  play.setOnClickListener {
-                      if (CloudStationRemote.active) {
-                          Toast.makeText(this, CsL.t("Already connected"), Toast.LENGTH_SHORT).show()
-                      } else {
-                          d.dismiss()
-                          finish()
-                          CloudStationRemote.startRemote(this) { msg -> Toast.makeText(applicationContext, msg, Toast.LENGTH_LONG).show() }
-                      }
-                  }
-                  val plp = LinearLayout.LayoutParams(dp(220), dp(56))
-                  plp.topMargin = dp(22)
-                  page.addView(play, plp)
-
-                  val back = Button(this)
-                  back.text = CsL.t("Back")
-                  back.isAllCaps = false
-                  back.setTextColor(Color.LTGRAY)
-                  back.setBackgroundColor(Color.TRANSPARENT)
-                  back.setOnClickListener { d.dismiss() }
-                  page.addView(back, LinearLayout.LayoutParams(dp(220), dp(48)))
-
-                  d.setContentView(page)
-                  d.show()
               }
           }
           object CsL {
@@ -2894,6 +3184,13 @@ jobs:
               fun t(s: String): String = if (ar) (map[s] ?: s) else s
               private val map: Map<String, String> = mapOf(
                   "No connection" to "لا يوجد اتصال",
+                  "Who's playing?" to "من يلعب؟",
+                  "Add account" to "إضافة حساب",
+                  "Remove from this phone" to "إزالة من هذا الهاتف",
+                  "Two players" to "لاعبان",
+                  "Switch account" to "تبديل الحساب",
+                  "Signal sent. The PS4 opens CloudStation-4 in a moment." to "أُرسلت الإشارة. سيفتح الـPS4 تطبيق CloudStation-4 بعد لحظة.",
+                  "Press Play first, then try again." to "اضغط «العب» أولاً ثم أعد المحاولة.",
                   "Looking for a free host…" to "نبحث عن هوست متاح…",
                   "No host available right now" to "لا يوجد هوست متاح الآن",
                   "The host has no console registered yet" to "لم يتم تسجيل أي PS4 على الهوست بعد",
