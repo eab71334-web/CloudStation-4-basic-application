@@ -3151,7 +3151,7 @@ final class CsQrScannerController: UIViewController, AVCaptureMetadataOutputObje
 
 // MARK: - Send the CloudStation agent to the PS4 (GoldHEN BinLoader 9090 -> elfldr 9021)
 enum CsAgentSender {
-    static let base = "https://github.com/eab71334-web/CloudStation-4/releases/download/ps4-payload-v6/"
+    static let base = "https://github.com/eab71334-web/CloudStation-4/releases/download/ps4-payload-v7/"
 
     static func send(_ data: Data, ip: String, port: UInt16) async -> Bool {
         await withCheckedContinuation { cont in
