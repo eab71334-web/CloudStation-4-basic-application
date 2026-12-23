@@ -29,7 +29,6 @@ struct PyluxApp: App {
                 } else if gate.isAuthorized {
                     ContentView()
                         .overlay(alignment: .bottomLeading) { RemoteOverlay() }
-                        .overlay(alignment: .top) { PS4Banner() }
                 } else {
                     CodeGateView()
                 }
@@ -2318,37 +2317,24 @@ struct GamesView: View {
     @EnvironmentObject private var gate: CloudStationGate
     @State private var info = CsGamesInfo()
     @State private var loaded = false
-    @State private var selectedId = ""
-    @State private var twoPlayerMsg = ""
+    @State private var picked: CsGame?
+    @State private var search = ""
+    @State private var message = ""
     @Environment(\.verticalSizeClass) private var vSize
-    /// Phone held sideways: everything gets smaller so it all fits.
     private var compact: Bool { vSize == .compact }
-    /// The green "PS4" bar lies over the top of this screen; leave room for it.
-    private var bannerShown: Bool { !gate.hostState.isEmpty && !gate.remoteActive }
-
-    private var current: CsGame? { info.games.first { $0.id == selectedId } ?? info.games.first }
     private var rtl: LayoutDirection { csArabic ? .rightToLeft : .leftToRight }
 
-    private var stateText: String {
-        switch info.ps4 {
-        case "ready": return csT("PS4 is on")
-        case "standby": return csT("PS4 is in rest mode")
-        case "offline": return csT("PS4 not reachable")
-        default: return csT("PS4 status unknown")
-        }
+    private var shown: [CsGame] {
+        let q = search.trimmingCharacters(in: .whitespaces)
+        return q.isEmpty ? info.games : info.games.filter { $0.name.localizedCaseInsensitiveContains(q) || $0.titleId.localizedCaseInsensitiveContains(q) }
     }
 
-    private func note(for g: CsGame) -> String {
-        let same = !info.runningId.isEmpty && (info.runningId.components(separatedBy: "_").first ?? "") == g.cusa
-        if same { return csT("This game is open on the PS4 now. You will join it.") }
-        if !info.runningName.isEmpty { return csT("Another game is open now:") + " \(info.runningName)" }
-        return csT("Press Play to open this game on the PS4.")
+    private func isRunning(_ g: CsGame) -> Bool {
+        !info.runningId.isEmpty && (info.runningId.components(separatedBy: "_").first ?? "") == g.cusa
     }
 
     var body: some View {
         ZStack {
-            Color(red: 0.02, green: 0.03, blue: 0.07)
-            backdrop
             if info.games.isEmpty {
                 Text(loaded
                      ? (info.ps4 == "offline" ? csT("The PS4 host is offline right now") : csT("No games yet.\nThe owner has to link a PSN account on the host phone."))
@@ -2356,181 +2342,276 @@ struct GamesView: View {
                     .foregroundColor(.white.opacity(0.75))
                     .multilineTextAlignment(.center)
                     .padding(30)
-            } else if let g = current {
-                VStack(spacing: 0) {
-                    iconRow
-                        .padding(.top, bannerShown ? 62 : (compact ? 4 : 14))
-                    Spacer(minLength: 0)
-                    details(g)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    VStack(spacing: 12) {
+                        searchField
+                        if !message.isEmpty {
+                            Text(message).font(.footnote).foregroundColor(.white.opacity(0.85))
+                        }
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 14)], spacing: 16) {
+                            ForEach(shown) { g in tile(g) }
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+                    .padding(.bottom, 80)
                 }
+                .refreshable { await load() }
             }
+            if let g = picked { popup(g) }
         }
         .environment(\.layoutDirection, rtl)
-        .clipped()
         .task { await load() }
     }
 
-    private var backdrop: some View {
-        GeometryReader { geo in
-            ZStack {
-                if let g = current {
-                    AsyncImage(url: g.backdrop, transaction: Transaction(animation: .easeInOut(duration: 0.5))) { phase in
-                        switch phase {
-                        case .success(let img):
-                            img.resizable().scaledToFill()
-                                .frame(width: geo.size.width, height: geo.size.height)
-                                .blur(radius: g.art.isEmpty ? 28 : 0)
-                                .clipped()
-                                .transition(.opacity)
-                        default:
-                            Color.clear
-                        }
-                    }
-                    .id(g.id)
-                }
-                LinearGradient(colors: [Color.black.opacity(0.55), Color.black.opacity(0.05), Color.black.opacity(0.9)],
-                               startPoint: .top, endPoint: .bottom)
-            }
-            .frame(width: geo.size.width, height: geo.size.height)
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").foregroundColor(.white.opacity(0.6))
+            TextField(csT("Search games"), text: $search)
+                .foregroundColor(.white)
+                .autocorrectionDisabled()
         }
+        .padding(.horizontal, 14).padding(.vertical, 9)
+        .background(Color.white.opacity(0.1))
+        .clipShape(Capsule())
     }
 
-    private var iconRow: some View {
-        ScrollViewReader { proxy in
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: compact ? 9 : 12) {
-                    ForEach(info.games) { g in
-                        let sel = g.id == current?.id
-                        AsyncImage(url: g.cover) { phase in
-                            switch phase {
-                            case .success(let img): img.resizable().scaledToFill()
-                            default: Color.white.opacity(0.12)
-                            }
-                        }
-                        .frame(width: sel ? (compact ? 56 : 84) : (compact ? 44 : 64), height: sel ? (compact ? 56 : 84) : (compact ? 44 : 64))
-                        .clipShape(RoundedRectangle(cornerRadius: sel ? 18 : 14))
-                        .overlay(RoundedRectangle(cornerRadius: sel ? 18 : 14).stroke(Color.white, lineWidth: sel ? 3 : 0))
-                        .opacity(sel ? 1 : 0.7)
-                        .shadow(color: .black.opacity(sel ? 0.5 : 0), radius: 8)
-                        .id(g.id)
-                        .onTapGesture {
-                            UISelectionFeedbackGenerator().selectionChanged()
-                            withAnimation(.easeInOut(duration: 0.25)) { selectedId = g.id }
-                        }
-                    }
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, compact ? 4 : 8)
-            }
-            .onChange(of: selectedId) { id in
-                withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) }
+    private func tile(_ g: CsGame) -> some View {
+        Button {
+            UISelectionFeedbackGenerator().selectionChanged()
+            message = ""
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { picked = g }
+        } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                CsGameImage(url: g.cover)
+                    .aspectRatio(1, contentMode: .fit)
+                    .clipShape(RoundedRectangle(cornerRadius: 16))
+                    .overlay(RoundedRectangle(cornerRadius: 16).stroke(isRunning(g) ? Color.green : Color.white.opacity(0.12), lineWidth: isRunning(g) ? 3 : 1))
+                Text(g.name.isEmpty ? g.titleId : g.name)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundColor(.white)
+                    .lineLimit(1)
             }
         }
-        .frame(height: compact ? 66 : 100)
+        .buttonStyle(.plain)
+    }
+
+    private func close() {
+        withAnimation(.easeOut(duration: 0.2)) { picked = nil }
+    }
+
+    private func popup(_ g: CsGame) -> some View {
+        ZStack {
+            Color.black.opacity(0.65)
+                .contentShape(Rectangle())
+                .onTapGesture { close() }
+            Group {
+                if compact {
+                    HStack(spacing: 0) {
+                        CsGameImage(url: g.backdrop).frame(width: 240, height: 210).clipped()
+                        controls(g).frame(maxWidth: 320)
+                    }
+                } else {
+                    VStack(spacing: 0) {
+                        CsGameImage(url: g.backdrop).frame(height: 260).frame(maxWidth: .infinity).clipped()
+                        controls(g)
+                    }
+                    .frame(maxWidth: 420)
+                }
+            }
+            .background(Color(red: 0.08, green: 0.09, blue: 0.16))
+            .clipShape(RoundedRectangle(cornerRadius: 24))
+            .overlay(RoundedRectangle(cornerRadius: 24).stroke(Color.white.opacity(0.15), lineWidth: 1))
+            .overlay(alignment: .topTrailing) {
+                Button { close() } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundColor(.white)
+                        .frame(width: 34, height: 34)
+                        .background(.ultraThinMaterial, in: Circle())
+                }
+                .padding(10)
+            }
+            .padding(.horizontal, 24)
+        }
+        .transition(.opacity)
+    }
+
+    private func controls(_ g: CsGame) -> some View {
+        VStack(alignment: .leading, spacing: compact ? 7 : 10) {
+            Text(g.name.isEmpty ? g.titleId : g.name)
+                .font(.system(size: compact ? 18 : 22, weight: .bold))
+                .foregroundColor(.white)
+                .lineLimit(2)
+            HStack(spacing: 6) {
+                badge("PS4")
+                badge(g.cusa)
+                if g.lastPlayed.count >= 10 { badge(String(g.lastPlayed.prefix(10))) }
+            }
+            Text(isRunning(g) ? csT("This game is open on the PS4 now. You will join it.")
+                 : (!info.runningName.isEmpty ? csT("Another game is open now:") + " \(info.runningName)" : csT("Press Play to open this game on the PS4.")))
+                .font(.caption)
+                .foregroundColor(.white.opacity(0.7))
+            HStack(spacing: 10) {
+                Button { play(g) } label: {
+                    Label(csT("Play"), systemImage: "play.fill")
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundColor(.black)
+                        .frame(maxWidth: .infinity).frame(height: 46)
+                        .background(Color.white)
+                        .clipShape(Capsule())
+                }
+                .disabled(gate.remoteActive)
+                .opacity(gate.remoteActive ? 0.5 : 1)
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    Task { message = await gate.requestTwoPlayer() }
+                    close()
+                } label: {
+                    Image(systemName: "person.2.fill")
+                        .foregroundColor(.white)
+                        .frame(width: 58, height: 46)
+                        .background(Color.white.opacity(0.16))
+                        .clipShape(Capsule())
+                }
+                .accessibilityLabel(csT("Two players"))
+            }
+        }
+        .padding(compact ? 14 : 18)
+    }
+
+    private func badge(_ text: String) -> some View {
+        Text(text)
+            .font(.caption2.weight(.semibold))
+            .foregroundColor(.white)
+            .padding(.horizontal, 8).padding(.vertical, 3)
+            .background(Color(red: 0.0, green: 0.45, blue: 0.85).opacity(0.75))
+            .clipShape(Capsule())
     }
 
     private func play(_ g: CsGame) {
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        let alreadyOpen = !info.runningId.isEmpty && (info.runningId.components(separatedBy: "_").first ?? "") == g.cusa
+        let alreadyOpen = isRunning(g)
+        close()
         Task {
             await gate.startRemote()
             if !alreadyOpen && gate.remoteActive {
                 try? await Task.sleep(nanoseconds: 3_000_000_000)
-                twoPlayerMsg = await gate.requestLaunch(g.cusa)
+                message = await gate.requestLaunch(g.cusa)
             }
         }
-    }
-
-    private func playButton(_ g: CsGame) -> some View {
-        Button { play(g) } label: {
-            HStack(spacing: 8) {
-                Image(systemName: "play.fill")
-                Text(csT("Play")).font(.system(size: compact ? 16 : 19, weight: .bold))
-            }
-            .foregroundColor(.black)
-            .frame(maxWidth: .infinity)
-            .frame(height: compact ? 40 : 54)
-            .background(Color.white)
-            .clipShape(Capsule())
-        }
-        .disabled(gate.remoteActive)
-        .opacity(gate.remoteActive ? 0.5 : 1)
-    }
-
-    private var twoButton: some View {
-        Button {
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            Task { twoPlayerMsg = await gate.requestTwoPlayer() }
-        } label: {
-            HStack(spacing: 8) {
-                Image(systemName: "person.2.fill")
-                Text(csT("Two players")).font(.system(size: compact ? 14 : 16, weight: .semibold))
-            }
-            .foregroundColor(.white)
-            .frame(maxWidth: .infinity)
-            .frame(height: compact ? 40 : 46)
-            .background(.ultraThinMaterial.opacity(0.7))
-            .clipShape(Capsule())
-        }
-    }
-
-    private func details(_ g: CsGame) -> some View {
-        VStack(alignment: .leading, spacing: compact ? 5 : 12) {
-            Text(g.name.isEmpty ? g.titleId : g.name)
-                .font(.system(size: compact ? 20 : 30, weight: .bold))
-                .foregroundColor(.white)
-                .lineLimit(compact ? 1 : 3)
-                .shadow(color: .black.opacity(0.6), radius: 6)
-            Text(note(for: g))
-                .font(compact ? .caption2 : .footnote)
-                .foregroundColor(.white.opacity(0.8))
-                .lineLimit(compact ? 1 : nil)
-            if compact {
-                HStack(spacing: 10) {
-                    playButton(g)
-                    twoButton
-                }
-            } else {
-                playButton(g)
-                twoButton
-            }
-            if !twoPlayerMsg.isEmpty {
-                Text(twoPlayerMsg).font(compact ? .caption2 : .footnote).foregroundColor(.white.opacity(0.85))
-                    .lineLimit(compact ? 1 : nil)
-            }
-            if !compact {
-                HStack(spacing: 10) {
-                    infoCard(csT("Status"), stateText)
-                    infoCard(csT("Last played"), g.lastPlayed.count >= 10 ? String(g.lastPlayed.prefix(10)) : "—")
-                    infoCard(csT("Game ID"), g.cusa)
-                }
-            }
-        }
-        .padding(.horizontal, 18)
-        .padding(.bottom, compact ? 12 : 96)
-    }
-
-    private func infoCard(_ title: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.caption2).foregroundColor(.white.opacity(0.6))
-            Text(value).font(.footnote.weight(.semibold)).foregroundColor(.white).lineLimit(2).minimumScaleFactor(0.8)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(10)
-        .background(.ultraThinMaterial.opacity(0.6))
-        .clipShape(RoundedRectangle(cornerRadius: 14))
     }
 
     private func load() async {
-        if let i = await gate.fetchGames() {
-            info = i
-            if !info.games.contains(where: { $0.id == selectedId }) {
-                // start on the game that is open on the PS4, otherwise the first one
-                let run = info.runningId.components(separatedBy: "_").first ?? ""
-                selectedId = info.games.first(where: { !run.isEmpty && $0.cusa == run })?.id ?? info.games.first?.id ?? ""
-            }
-        }
+        if let i = await gate.fetchGames() { info = i }
         loaded = true
+    }
+}
+
+/// Game artwork that fills whatever frame it is given.
+struct CsGameImage: View {
+    let url: URL?
+
+    var body: some View {
+        Color.white.opacity(0.08)
+            .overlay(
+                AsyncImage(url: url) { phase in
+                    if case .success(let img) = phase { img.resizable().scaledToFill() }
+                }
+            )
+            .clipped()
+            .contentShape(Rectangle())
+    }
+}
+
+/// The big card on the "Devices" tab: the shared PS4, its state and the last game played on it.
+struct CsHeroCard: View {
+    @EnvironmentObject private var gate: CloudStationGate
+    @State private var info = CsGamesInfo()
+    @Environment(\.verticalSizeClass) private var vSize
+    private var compact: Bool { vSize == .compact }
+
+    private var game: CsGame? {
+        let run = info.runningId.components(separatedBy: "_").first ?? ""
+        return info.games.first(where: { !run.isEmpty && $0.cusa == run })
+            ?? info.games.max(by: { $0.lastPlayed < $1.lastPlayed })
+    }
+
+    private var state: (String, Color) {
+        switch gate.hostState {
+        case "available": return (csT("PS4 is on"), .green)
+        case "busy": return (csT("PS4 is busy"), .orange)
+        case "": return (csT("PS4 status unknown"), .gray)
+        default: return (csT("PS4 not reachable"), .gray)
+        }
+    }
+
+    private var buttonTitle: String {
+        if gate.hostState == "busy" { return gate.queuePosition > 0 ? csT("Leave the queue") : csT("Join the queue") }
+        return csT("Enter")
+    }
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            CsGameImage(url: game?.backdrop)
+            LinearGradient(colors: [Color.black.opacity(0.45), .clear, Color.black.opacity(0.75)], startPoint: .top, endPoint: .bottom)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(game.map { $0.name.isEmpty ? $0.titleId : $0.name } ?? "CloudStation-4")
+                    .font(.system(size: compact ? 20 : 26, weight: .bold))
+                    .foregroundColor(.white)
+                    .lineLimit(1)
+                if let g = game, g.lastPlayed.count >= 10 {
+                    Text(csT("Last played") + ": " + String(g.lastPlayed.prefix(10)))
+                        .font(.caption)
+                        .foregroundColor(.white.opacity(0.75))
+                }
+                Spacer(minLength: 0)
+                HStack(spacing: 10) {
+                    Image(systemName: "gamecontroller.fill").foregroundColor(.white)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("PS4").font(.subheadline.weight(.bold)).foregroundColor(.white)
+                        HStack(spacing: 5) {
+                            Circle().fill(state.1).frame(width: 7, height: 7)
+                            Text(state.0).font(.caption2).foregroundColor(.white.opacity(0.85))
+                        }
+                    }
+                    Spacer()
+                    if gate.hostState == "available" || gate.hostState == "busy" {
+                        Button {
+                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                            Task {
+                                if gate.hostState == "available" { await gate.startRemote() }
+                                else if gate.queuePosition > 0 { await gate.leaveQueue() }
+                                else { await gate.joinQueue() }
+                            }
+                        } label: {
+                            Label(buttonTitle, systemImage: gate.hostState == "busy" ? "clock" : "play.fill")
+                                .font(.system(size: 15, weight: .bold))
+                                .foregroundColor(.black)
+                                .padding(.horizontal, 18).frame(height: 40)
+                                .background(Color.white)
+                                .clipShape(Capsule())
+                        }
+                        .disabled(gate.remoteActive)
+                        .opacity(gate.remoteActive ? 0.5 : 1)
+                    }
+                }
+                .padding(10)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18))
+            }
+            .padding(14)
+        }
+        .frame(height: compact ? 150 : 250)
+        .clipShape(RoundedRectangle(cornerRadius: 24))
+        .overlay(RoundedRectangle(cornerRadius: 24).stroke(Color.white.opacity(0.15), lineWidth: 1))
+        .padding(.horizontal, 14)
+        .padding(.vertical, 6)
+        .environment(\.layoutDirection, csArabic ? .rightToLeft : .leftToRight)
+        .task {
+            if let i = await gate.fetchGames() { info = i }
+        }
     }
 }
 
@@ -2596,61 +2677,6 @@ struct GameDetailView: View {
 
 
 // MARK: - Top banner: is the PS4 there?
-
-struct PS4Banner: View {
-    @EnvironmentObject private var gate: CloudStationGate
-
-    private var title: String {
-        switch gate.hostState {
-        case "available": return "● PS4 موجود"
-        case "busy": return "● PS4 موجود - مشغول"
-        default: return "● PS4 غير متصل"
-        }
-    }
-
-    private var color: Color {
-        switch gate.hostState {
-        case "available": return Color(red: 0.12, green: 0.62, blue: 0.35)
-        case "busy": return Color(red: 0.78, green: 0.48, blue: 0.07)
-        default: return Color(red: 0.38, green: 0.41, blue: 0.45)
-        }
-    }
-
-    private var buttonTitle: String {
-        if gate.hostState == "available" { return "دخول" }
-        return gate.queuePosition > 0 ? "خروج من الدور" : "انتظر دوري"
-    }
-
-    var body: some View {
-        if !gate.hostState.isEmpty && !gate.remoteActive {
-            HStack {
-                Text(title).font(.subheadline.weight(.bold)).foregroundColor(.white)
-                Spacer()
-                if gate.hostState != "offline" {
-                    Button {
-                        Task {
-                            if gate.hostState == "available" { await gate.startRemote() }
-                            else if gate.queuePosition > 0 { await gate.leaveQueue() }
-                            else { await gate.joinQueue() }
-                        }
-                    } label: {
-                        Text(buttonTitle)
-                            .font(.footnote.weight(.semibold))
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 14).padding(.vertical, 8)
-                            .background(Color.white.opacity(0.22))
-                            .cornerRadius(18)
-                    }
-                }
-            }
-            .padding(.horizontal, 14).padding(.vertical, 8)
-            .background(color.opacity(0.92))
-            .cornerRadius(16)
-            .padding(.horizontal, 12)
-            .padding(.top, 62)
-        }
-    }
-}
 
 // MARK: - Games scan (reads the installed games from a jailbroken PS4 over FTP, port 2121)
 
@@ -3193,6 +3219,12 @@ private let csAr: [String: String] = [
     "Loading…": "جاري التحميل…",
     "This game is open on the PS4 now. You will join it.": "هذه اللعبة مفتوحة على الـPS4 الآن. ستنضم إليها.",
     "The PS4 home opens, then pick this game.": "تفتح الشاشة الرئيسية للـPS4 ثم اختر هذه اللعبة.",
+    "Search games": "ابحث عن لعبة",
+    "PS4 is busy": "الـPS4 مشغول",
+    "Join the queue": "انتظر دوري",
+    "Leave the queue": "خروج من الدور",
+    "Devices": "الأجهزة",
+    "Games": "الألعاب",
     "Play": "العب",
     "Press Play to open this game on the PS4.": "اضغط «العب» لفتح هذه اللعبة على الـPS4.",
     "Opening the game on the PS4…": "جارٍ فتح اللعبة على الـPS4…",

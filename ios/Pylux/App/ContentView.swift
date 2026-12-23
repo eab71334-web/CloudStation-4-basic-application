@@ -21,12 +21,16 @@ struct ContentView: View {
             VStack(spacing: 0) {
                 // Custom toolbar matching Android's AppBarLayout with island icons
                 toolbarView
+                sectionPicker
 
                 TabView(selection: $selectedTab) {
-                    RemotePlayView(isLoggedIn: !npsso.isEmpty) {
-                        showAccountView = true
+                    VStack(spacing: 0) {
+                        CsHeroCard()
+                        RemotePlayView(isLoggedIn: !npsso.isEmpty) {
+                            showAccountView = true
+                        }
+                        .environmentObject(hostStore)
                     }
-                    .environmentObject(hostStore)
                     .tag(0)
                     GamesView()
                         .background(appBgColor)
@@ -116,22 +120,6 @@ struct ContentView: View {
 
             // Left and right islands pinned to edges
             HStack(spacing: 0) {
-                HStack(spacing: 0) {
-                    modeButton(icon: "gamecontroller.fill", tab: 0)
-                    gamesModeButton(tab: 1)
-                }
-                .padding(.horizontal, 3)
-                .frame(height: 46)
-                .background(
-                    Capsule()
-                        .fill(Color.white.opacity(0.08))
-                        .overlay(
-                            Capsule()
-                                .strokeBorder(pyluxBlue.opacity(0.25), lineWidth: 1)
-                        )
-                        .shadow(color: pyluxBlueGlow.opacity(0.4), radius: 4, x: 0, y: 0)
-                )
-
                 Spacer()
 
                 // Right island: Action icons with blue accent
@@ -173,54 +161,28 @@ struct ContentView: View {
         .background(Color.clear)
     }
 
-    private func gamesModeButton(tab: Int) -> some View {
-        Button {
-            withAnimation(.easeInOut(duration: 0.2)) {
-                selectedTab = tab
-            }
-        } label: {
-            CsGamepadsIcon(color: selectedTab == tab ? pyluxBlue : .white.opacity(0.4), size: 16)
-                .frame(width: 44, height: 40)
-                .background(
-                    ZStack {
-                        if selectedTab == tab {
-                            Capsule()
-                                .fill(pyluxBlue.opacity(0.15))
-                                .overlay(Capsule().strokeBorder(pyluxBlue.opacity(0.4), lineWidth: 1))
-                                .shadow(color: pyluxBlueGlow, radius: 6, x: 0, y: 0)
-                        } else {
-                            Capsule().fill(Color.clear)
-                        }
-                    }
-                )
+    /// "Devices | Games" switch under the logo.
+    private var sectionPicker: some View {
+        HStack(spacing: 4) {
+            sectionButton(csT("Devices"), icon: "gamecontroller.fill", tab: 0)
+            sectionButton(csT("Games"), icon: "square.grid.2x2.fill", tab: 1)
         }
+        .padding(3)
+        .background(Capsule().fill(Color.white.opacity(0.08)))
+        .padding(.bottom, 4)
+        .environment(\.layoutDirection, csLang == "ar" ? .rightToLeft : .leftToRight)
     }
 
-    private func modeButton(icon: String, tab: Int) -> some View {
+    private func sectionButton(_ title: String, icon: String, tab: Int) -> some View {
         Button {
-            withAnimation(.easeInOut(duration: 0.2)) {
-                selectedTab = tab
-            }
+            withAnimation(.easeInOut(duration: 0.2)) { selectedTab = tab }
         } label: {
-            Image(systemName: icon)
-                .font(.system(size: 16))
-                .foregroundColor(selectedTab == tab ? pyluxBlue : .white.opacity(0.4))
-                .frame(width: 44, height: 40)
-                .background(
-                    ZStack {
-                        if selectedTab == tab {
-                            Capsule()
-                                .fill(pyluxBlue.opacity(0.15))
-                                .overlay(
-                                    Capsule()
-                                        .strokeBorder(pyluxBlue.opacity(0.4), lineWidth: 1)
-                                )
-                                .shadow(color: pyluxBlueGlow, radius: 6, x: 0, y: 0)
-                        } else {
-                            Capsule().fill(Color.clear)
-                        }
-                    }
-                )
+            Label(title, systemImage: icon)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(selectedTab == tab ? .white : .white.opacity(0.55))
+                .padding(.horizontal, 18)
+                .frame(height: 30)
+                .background(Capsule().fill(selectedTab == tab ? pyluxBlue : Color.clear))
         }
     }
 
