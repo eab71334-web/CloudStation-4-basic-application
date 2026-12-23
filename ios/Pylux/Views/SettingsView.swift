@@ -367,6 +367,7 @@ struct SettingsView: View {
     /// CloudStation: app language ("ar" / "en") and sound mute; both also read outside SwiftUI.
     @AppStorage("cs.lang") private var csLang = "ar"
     @AppStorage("cs.audioMuted") private var csAudioMuted = false
+    @AppStorage("cs.direct") private var csDirect = true
     @AppStorage("cs.autoOpenPS4") private var csAutoOpenPS4 = true
     @AppStorage("cs.orient") private var csOrient = "auto"
 
@@ -434,6 +435,15 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(csT("Mute sound"))
                     Text(csT("Turns off the game sound on this device"))
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+            }
+
+            Toggle(isOn: $csDirect) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(csT("Direct connection"))
+                    Text(csT("Faster stream between the two phones. Each phone sees the other's internet address."))
                         .font(.caption)
                         .foregroundColor(.secondary)
                 }

@@ -633,7 +633,7 @@ struct CodeGateView: View {
 // 127.0.0.1 (same ports) so Pylux can connect to "127.0.0.1" as if it were the console.
 
 private enum RelayFrameType: UInt8 {
-    case tcpOpen = 1, tcpData = 2, tcpClose = 3, udpData = 4
+    case tcpOpen = 1, tcpData = 2, tcpClose = 3, udpData = 4, direct = 5
 }
 
 private func relayFrame(_ type: RelayFrameType, id: UInt16, payload: Data = Data()) -> Data {
@@ -735,6 +735,257 @@ private final class RelaySocket: @unchecked Sendable {
     }
 }
 
+// MARK: Direct path between the two phones
+// The stream (UDP) goes phone to phone when the networks allow it; the server only introduces them
+// (relay frame type 5) and stays as the fallback. Same wire format as the Android app:
+//   punch  "CSP" + kind(1 ping, 2 pong) + token[8]
+//   data   "CSD" + 0 + token[8] + id[2] + payload
+
+private final class CsDirect: @unchecked Sendable {
+    static var enabled: Bool { UserDefaults.standard.object(forKey: "cs.direct") as? Bool ?? true }
+
+    private let q: DispatchQueue            // the owner's queue: everything below runs on it
+    let token: Data
+    private var fd: Int32 = -1
+    private var reader: DispatchSourceRead?
+    private var ticker: DispatchSourceTimer?
+    private var candidates: [sockaddr_in] = []
+    private var peer: sockaddr_in?
+    private var lastPong = Date.distantPast
+    private var started = Date()
+    private var ticks = 0
+    private var stunId = Data()
+    private var mapped: String?
+    private var announce: (([String]) -> Void)?
+    private var wasAlive = false
+    var onData: ((UInt16, Data) -> Void)?
+    var onState: ((Bool) -> Void)?
+
+    init(queue: DispatchQueue, token: Data) {
+        self.q = queue
+        self.token = token
+    }
+
+    static func newToken() -> Data { Data((0..<8).map { _ in UInt8.random(in: 0...255) }) }
+
+    /// The message of relay frame type 5.
+    static func message(token: Data, candidates: [String]) -> Data {
+        (try? JSONSerialization.data(withJSONObject: ["t": csHexString(token), "c": candidates])) ?? Data()
+    }
+
+    static func parse(_ d: Data) -> (Data, [String])? {
+        guard let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any],
+              let t = (o["t"] as? String).flatMap({ csDataFromHex($0) }), t.count == 8,
+              let c = o["c"] as? [String] else { return nil }
+        return (t, Array(c.prefix(8)))
+    }
+
+    /// Opens the socket, learns this phone's addresses, then calls `announce` once with them.
+    func start(announce: @escaping ([String]) -> Void) {
+        fd = socket(AF_INET, SOCK_DGRAM, 0)
+        guard fd >= 0 else { return }
+        _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, 0) | O_NONBLOCK)
+        var size: Int32 = 1 << 20
+        setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &size, socklen_t(MemoryLayout<Int32>.size))
+        setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &size, socklen_t(MemoryLayout<Int32>.size))
+        var any = sockaddr_in()
+        any.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        any.sin_family = sa_family_t(AF_INET)
+        let bound = withUnsafePointer(to: &any) { p in
+            p.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+        }
+        guard bound == 0 else { Darwin.close(fd); fd = -1; return }
+        self.announce = announce
+        started = Date()
+        let descriptor = fd
+        let r = DispatchSource.makeReadSource(fileDescriptor: descriptor, queue: q)
+        r.setEventHandler { [weak self] in self?.receive() }
+        r.setCancelHandler { Darwin.close(descriptor) }
+        r.resume()
+        reader = r
+        let t = DispatchSource.makeTimerSource(queue: q)
+        t.schedule(deadline: .now() + 0.2, repeating: 0.2)
+        t.setEventHandler { [weak self] in self?.tick() }
+        t.resume()
+        ticker = t
+        askStun()
+    }
+
+    func add(_ list: [String]) {
+        for c in list {
+            let parts = c.split(separator: ":")
+            guard parts.count == 2, let port = UInt16(parts[1]), port > 0 else { continue }
+            var a = sockaddr_in()
+            a.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+            a.sin_family = sa_family_t(AF_INET)
+            a.sin_port = port.bigEndian
+            guard inet_pton(AF_INET, String(parts[0]), &a.sin_addr) == 1 else { continue }
+            candidates.append(a)
+        }
+    }
+
+    private var alive: Bool { peer != nil && Date().timeIntervalSince(lastPong) < 2.0 }
+
+    /// Sends over the direct path; false means "use the server".
+    func send(_ id: UInt16, _ payload: Data) -> Bool {
+        guard fd >= 0, alive, let to = peer else { return false }
+        var d = Data([0x43, 0x53, 0x44, 0])
+        d.append(token)
+        d.append(UInt8(id >> 8))
+        d.append(UInt8(id & 0xFF))
+        d.append(payload)
+        return sendRaw(d, to)
+    }
+
+    func close() {
+        ticker?.cancel()
+        ticker = nil
+        if let r = reader { r.cancel() } else if fd >= 0 { Darwin.close(fd) }
+        reader = nil
+        fd = -1
+        if wasAlive { wasAlive = false; onState?(false) }
+    }
+
+    @discardableResult
+    private func sendRaw(_ d: Data, _ to: sockaddr_in) -> Bool {
+        var a = to
+        let n = d.withUnsafeBytes { buf in
+            withUnsafePointer(to: &a) { p in
+                p.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    sendto(fd, buf.baseAddress, buf.count, 0, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+                }
+            }
+        }
+        return n == d.count
+    }
+
+    private func punch(_ kind: UInt8, _ to: sockaddr_in) {
+        var d = Data([0x43, 0x53, 0x50, kind])
+        d.append(token)
+        sendRaw(d, to)
+    }
+
+    private func tick() {
+        ticks += 1
+        if announce != nil, mapped != nil || Date().timeIntervalSince(started) > 1.5 { publish() }
+        if let p = peer {
+            if ticks % 3 == 0 { punch(1, p) }
+        } else if Date().timeIntervalSince(started) > 20 {
+            CsDiag.log("direct: no path between the phones, staying on the server")
+            close()
+            return
+        } else {
+            for c in candidates { punch(1, c) }
+        }
+        if alive != wasAlive {
+            wasAlive = alive
+            CsDiag.log(wasAlive ? "direct: connected phone to phone" : "direct: lost, back to the server")
+            onState?(wasAlive)
+        }
+    }
+
+    private func publish() {
+        guard let done = announce else { return }
+        announce = nil
+        var list = localAddresses()
+        if let m = mapped { list.append(m) }
+        CsDiag.log("direct: \(list.count) addresses, public \(mapped == nil ? "unknown" : "found")")
+        done(list)
+    }
+
+    private func receive() {
+        var buf = [UInt8](repeating: 0, count: 65536)
+        while fd >= 0 {
+            var from = sockaddr_in()
+            var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+            let n = withUnsafeMutablePointer(to: &from) { p in
+                p.withMemoryRebound(to: sockaddr.self, capacity: 1) { recvfrom(fd, &buf, buf.count, 0, $0, &len) }
+            }
+            if n <= 0 { return }
+            handle(Data(buf[0..<n]), from)
+        }
+    }
+
+    private func handle(_ d: Data, _ from: sockaddr_in) {
+        let b = [UInt8](d.prefix(4))
+        guard b.count == 4 else { return }
+        if b[0] == 0x01, b[1] == 0x01 { stunReply(d); return }
+        guard b[0] == 0x43, b[1] == 0x53, d.count >= 12, d.subdata(in: 4..<12) == token else { return }
+        if b[2] == 0x50 {
+            if b[3] == 1 {
+                punch(2, from)
+                if peer == nil { candidates.append(from) }   // a NAT may use a port nobody announced
+            } else if b[3] == 2 {
+                peer = from
+                lastPong = Date()
+            }
+        } else if b[2] == 0x44, d.count >= 14 {
+            let id = (UInt16(d[12]) << 8) | UInt16(d[13])
+            onData?(id, d.subdata(in: 14..<d.count))
+        }
+    }
+
+    // STUN (RFC 5389): asks a public server which address this phone has on the internet.
+    private func askStun() {
+        stunId = Data((0..<12).map { _ in UInt8.random(in: 0...255) })
+        var request = Data([0x00, 0x01, 0x00, 0x00, 0x21, 0x12, 0xA4, 0x42])
+        request.append(stunId)
+        DispatchQueue.global().async { [weak self] in
+            var hints = addrinfo()
+            hints.ai_family = AF_INET
+            hints.ai_socktype = SOCK_DGRAM
+            var res: UnsafeMutablePointer<addrinfo>?
+            guard getaddrinfo("stun.l.google.com", "19302", &hints, &res) == 0, let first = res, let sa = first.pointee.ai_addr else { return }
+            let server = sa.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee }
+            freeaddrinfo(res)
+            self?.q.async {
+                guard let self = self, self.fd >= 0 else { return }
+                self.sendRaw(request, server)
+            }
+        }
+    }
+
+    private func stunReply(_ d: Data) {
+        let b = [UInt8](d)
+        guard b.count >= 20, Data(b[8..<20]) == stunId else { return }
+        var i = 20
+        while i + 4 <= b.count {
+            let type = Int(b[i]) << 8 | Int(b[i + 1])
+            let length = Int(b[i + 2]) << 8 | Int(b[i + 3])
+            if type == 0x0020, length >= 8, i + 12 <= b.count, b[i + 5] == 1 {
+                let port = (Int(b[i + 6]) << 8 | Int(b[i + 7])) ^ 0x2112
+                let ip = [b[i + 8] ^ 0x21, b[i + 9] ^ 0x12, b[i + 10] ^ 0xA4, b[i + 11] ^ 0x42]
+                mapped = ip.map(String.init).joined(separator: ".") + ":\(port)"
+                return
+            }
+            i += 4 + (length + 3) / 4 * 4
+        }
+    }
+
+    private func localAddresses() -> [String] {
+        var me = sockaddr_in()
+        var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+        _ = withUnsafeMutablePointer(to: &me) { p in
+            p.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &len) }
+        }
+        let port = UInt16(bigEndian: me.sin_port)
+        var out: [String] = []
+        var list: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&list) == 0 else { return out }
+        defer { freeifaddrs(list) }
+        var cur = list
+        while let c = cur {
+            cur = c.pointee.ifa_next
+            guard let sa = c.pointee.ifa_addr, sa.pointee.sa_family == sa_family_t(AF_INET) else { continue }
+            let flags = Int32(c.pointee.ifa_flags)
+            if flags & IFF_UP == 0 || flags & IFF_LOOPBACK != 0 { continue }
+            let a = sa.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee }
+            if let text = inet_ntoa(a.sin_addr) { out.append(String(cString: text) + ":\(port)") }
+        }
+        return Array(out.prefix(6))
+    }
+}
+
 // MARK: Host side (runs on the iPhone next to the PS4)
 
 final class RelayHost: @unchecked Sendable {
@@ -744,6 +995,7 @@ final class RelayHost: @unchecked Sendable {
     private let hostKey: String
     private var tcp: [UInt16: NWConnection] = [:]
     private var udp: [UInt16: NWConnection] = [:]
+    private var direct: CsDirect?
     private var stopped = true
     var onStatus: ((String) -> Void)?
 
@@ -822,6 +1074,21 @@ final class RelayHost: @unchecked Sendable {
             tcp[id] = nil
         case .udpData:
             sendUDP(id, payload)
+        case .direct:
+            answerDirect(payload)
+        }
+    }
+
+    /// The player offers a direct path: answer with this phone's addresses (unless turned off in Settings).
+    private func answerDirect(_ payload: Data) {
+        guard CsDirect.enabled, let (token, theirs) = CsDirect.parse(payload) else { return }
+        direct?.close()
+        let d = CsDirect(queue: q, token: token)
+        direct = d
+        d.onData = { [weak self] id, data in self?.sendUDP(id, data) }
+        d.start { [weak self, weak d] mine in
+            self?.socket?.send(relayFrame(.direct, id: 0, payload: CsDirect.message(token: token, candidates: mine)))
+            d?.add(theirs)
         }
     }
 
@@ -887,7 +1154,9 @@ final class RelayHost: @unchecked Sendable {
             if let d = data, !d.isEmpty {
                 if self.udpIn == 0 { CsDiag.log("udp#\(id): first packet from PS4") }
                 self.udpIn += 1
-                self.socket?.send(relayFrame(.udpData, id: id, payload: d))
+                if self.direct?.send(id, d) != true {
+                    self.socket?.send(relayFrame(.udpData, id: id, payload: d))
+                }
             }
             if error != nil { return }
             self.receiveUDP(c, id)
@@ -895,6 +1164,8 @@ final class RelayHost: @unchecked Sendable {
     }
 
     private func closeAll() {
+        direct?.close()
+        direct = nil
         for (_, c) in tcp { c.cancel() }
         for (_, c) in udp { c.cancel() }
         tcp.removeAll()
@@ -912,6 +1183,7 @@ final class RelayClientProxy: @unchecked Sendable {
     private var tcp: [UInt16: NWConnection] = [:]
     private var udp: [UInt16: NWConnection] = [:]
     private var nextId: UInt16 = 1
+    private var direct: CsDirect?
     private var stopped = false
     private var tcpIn = 0, udpIn = 0
     var onClosed: ((String) -> Void)?
@@ -941,6 +1213,9 @@ final class RelayClientProxy: @unchecked Sendable {
         guard let url = relayWsURL("/ws/client?ticket=\(ticket)") else { return }
         socket.onBinary = { [weak self] d in self?.q.async { self?.handleFrame(d) } }
         socket.onClose = { [weak self] reason in self?.q.async { self?.finish(reason) } }
+        socket.onText = { [weak self] obj in
+            if obj["type"] as? String == "ready" { self?.q.async { self?.offerDirect() } }
+        }
         socket.connect(url: url, headers: ["Authorization": "Bearer \(token)"])
     }
 
@@ -952,6 +1227,25 @@ final class RelayClientProxy: @unchecked Sendable {
         }
     }
 
+    private func offerDirect() {
+        guard CsDirect.enabled, !stopped, direct == nil else { return }
+        let token = CsDirect.newToken()
+        let d = CsDirect(queue: q, token: token)
+        direct = d
+        d.onData = { [weak self] id, data in self?.deliverUDP(id, data) }
+        d.onState = { up in CsNet.direct = up }
+        d.start { [weak self] mine in
+            self?.socket.send(relayFrame(.direct, id: 0, payload: CsDirect.message(token: token, candidates: mine)))
+        }
+    }
+
+    private func deliverUDP(_ id: UInt16, _ payload: Data) {
+        CsNet.bytesIn += payload.count
+        if udpIn == 0 { CsDiag.log("player: first udp from PS4") }
+        udpIn += 1
+        udp[id]?.send(content: payload, completion: .contentProcessed { _ in })
+    }
+
     private func finish(_ reason: String) {
         guard !stopped else { return }
         stopped = true
@@ -961,6 +1255,9 @@ final class RelayClientProxy: @unchecked Sendable {
     }
 
     private func shutdownLocal() {
+        direct?.close()
+        direct = nil
+        CsNet.direct = false
         tcpListener?.cancel()
         udpListener?.cancel()
         tcpListener = nil
@@ -989,10 +1286,9 @@ final class RelayClientProxy: @unchecked Sendable {
             CsDiag.log("player: tcp#\(id) closed by host")
             closeTCP(id, notify: false)
         case .udpData:
-            CsNet.bytesIn += payload.count
-            if udpIn == 0 { CsDiag.log("player: first udp from PS4") }
-            udpIn += 1
-            udp[id]?.send(content: payload, completion: .contentProcessed { _ in })
+            deliverUDP(id, payload)
+        case .direct:
+            if let (token, theirs) = CsDirect.parse(payload), token == direct?.token { direct?.add(theirs) }
         case .tcpOpen:
             break
         }
@@ -1045,7 +1341,9 @@ final class RelayClientProxy: @unchecked Sendable {
         conn.receiveMessage { [weak self] data, _, _, error in
             guard let self = self else { return }
             if let d = data, !d.isEmpty {
-                self.socket.send(relayFrame(.udpData, id: id, payload: d))
+                if self.direct?.send(id, d) != true {
+                    self.socket.send(relayFrame(.udpData, id: id, payload: d))
+                }
             }
             if error != nil { return }
             self.receiveUDP(conn, id)
@@ -2917,6 +3215,8 @@ private let csAr2: [String: String] = [
     "Mute sound": "كتم الصوت",
     "Turns off the game sound on this device": "يوقف صوت اللعبة على هذا الجهاز",
     "Low quality": "جودة منخفضة",
+    "Direct": "مباشر", "Direct connection": "اتصال مباشر",
+    "Faster stream between the two phones. Each phone sees the other's internet address.": "بث أسرع بين الهاتفين. يرى كل هاتف عنوان الإنترنت للآخر.",
     "540p, 30 fps, 2.5 Mbps: smoother on a slow connection": "540p و30 إطاراً و2.5 ميغابت: أسلس مع الإنترنت البطيء",
     "Stream options": "خيارات البث",
     "Auto": "تلقائي",
@@ -3410,7 +3710,7 @@ enum CsKeepAlive {
 
 
 // MARK: - Stream HUD: time left, connection speed and delay
-enum CsNet { static var bytesIn = 0 }
+enum CsNet { static var bytesIn = 0; static var direct = false }
 
 struct CsHud: View {
     @ObservedObject var gate: CloudStationGate
@@ -3438,6 +3738,7 @@ struct CsHud: View {
             Label(left.map { clock($0) } ?? csT("Unlimited"), systemImage: "clock")
                 .foregroundColor((left ?? 9999) <= 300 ? .orange : .white)
             Label(String(format: "%.1f Mb/s", mbps), systemImage: "arrow.down.circle")
+            if CsNet.direct { Label(csT("Direct"), systemImage: "bolt.fill").foregroundColor(.green) }
             if gate.rttMs > 0 { Label("\(gate.rttMs) ms", systemImage: "wifi") }
         }
         .font(.system(size: 12, weight: .semibold, design: .rounded))

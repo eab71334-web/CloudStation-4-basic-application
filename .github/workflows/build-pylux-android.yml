@@ -709,6 +709,7 @@ jobs:
           import okhttp3.WebSocket
           import okhttp3.WebSocketListener
           import okio.ByteString
+          import android.util.Log
           import org.json.JSONObject
           import java.net.DatagramPacket
           import java.net.DatagramSocket
@@ -727,6 +728,7 @@ jobs:
               const val TCP_DATA = 2
               const val TCP_CLOSE = 3
               const val UDP_DATA = 4
+              const val DIRECT = 5
 
               fun frame(type: Int, id: Int, payload: ByteArray = ByteArray(0)): ByteArray {
                   val out = ByteArray(3 + payload.size)
@@ -813,10 +815,242 @@ jobs:
               }
           }
 
+          /**
+           * Direct path between the two phones for the stream (UDP). The server only introduces them
+           * (frame type 5) and stays as the fallback. Same wire format as the iPhone app:
+           * punch "CSP" + kind(1 ping, 2 pong) + token[8]; data "CSD" + 0 + token[8] + id[2] + payload.
+           */
+          class CsDirect(
+              val token: ByteArray,
+              private val onData: (Int, ByteArray) -> Unit,
+              private val onUp: (Boolean) -> Unit
+          ) {
+              companion object {
+                  fun newToken(): ByteArray = ByteArray(8).also { java.security.SecureRandom().nextBytes(it) }
+
+                  fun message(token: ByteArray, candidates: List<String>): ByteArray {
+                      val j = JSONObject()
+                      j.put("t", token.joinToString("") { "%02x".format(it.toInt() and 0xFF) })
+                      j.put("c", org.json.JSONArray(candidates))
+                      return j.toString().toByteArray()
+                  }
+
+                  fun parse(d: ByteArray): Pair<ByteArray, List<String>>? {
+                      return try {
+                          val j = JSONObject(String(d))
+                          val hex = j.getString("t")
+                          if (hex.length != 16) return null
+                          val token = ByteArray(8) { hex.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
+                          val a = j.getJSONArray("c")
+                          Pair(token, (0 until minOf(a.length(), 8)).map { a.getString(it) })
+                      } catch (e: Exception) {
+                          null
+                      }
+                  }
+              }
+
+              private var socket: DatagramSocket? = null
+              private val candidates = java.util.concurrent.CopyOnWriteArrayList<InetSocketAddress>()
+              private val stunId = ByteArray(12).also { java.security.SecureRandom().nextBytes(it) }
+
+              @Volatile
+              private var peer: SocketAddress? = null
+
+              @Volatile
+              private var lastPong = 0L
+
+              @Volatile
+              private var mapped: String? = null
+
+              @Volatile
+              private var closed = false
+
+              private var wasUp = false
+
+              private val alive: Boolean
+                  get() = peer != null && System.currentTimeMillis() - lastPong < 2000
+
+              /** Opens the socket, learns this phone's addresses, then calls announce once with them. */
+              fun start(announce: (List<String>) -> Unit) {
+                  val s = try {
+                      DatagramSocket()
+                  } catch (e: Exception) {
+                      return
+                  }
+                  try {
+                      s.receiveBufferSize = 1 shl 20
+                      s.sendBufferSize = 1 shl 20
+                  } catch (e: Exception) {
+                  }
+                  socket = s
+                  Thread { receiveLoop(s) }.start()
+                  Thread { run(s, announce) }.start()
+              }
+
+              fun add(list: List<String>) {
+                  for (c in list) {
+                      val at = c.lastIndexOf(':')
+                      if (at <= 0) continue
+                      val host = c.substring(0, at)
+                      val port = c.substring(at + 1).toIntOrNull() ?: continue
+                      if (port !in 1..65535 || !Regex("[0-9.]{7,15}").matches(host)) continue
+                      try {
+                          candidates.add(InetSocketAddress(InetAddress.getByName(host), port))
+                      } catch (e: Exception) {
+                      }
+                  }
+              }
+
+              /** Sends over the direct path; false means "use the server". */
+              fun send(id: Int, payload: ByteArray): Boolean {
+                  val to = peer ?: return false
+                  if (closed || !alive) return false
+                  val d = ByteArray(14 + payload.size)
+                  d[0] = 'C'.code.toByte()
+                  d[1] = 'S'.code.toByte()
+                  d[2] = 'D'.code.toByte()
+                  System.arraycopy(token, 0, d, 4, 8)
+                  d[12] = ((id shr 8) and 0xFF).toByte()
+                  d[13] = (id and 0xFF).toByte()
+                  System.arraycopy(payload, 0, d, 14, payload.size)
+                  return sendRaw(d, to)
+              }
+
+              fun close() {
+                  closed = true
+                  socket?.close()
+              }
+
+              private fun sendRaw(d: ByteArray, to: SocketAddress): Boolean {
+                  return try {
+                      socket?.send(DatagramPacket(d, d.size, to))
+                      true
+                  } catch (e: Exception) {
+                      false
+                  }
+              }
+
+              private fun punch(kind: Int, to: SocketAddress) {
+                  val d = ByteArray(12)
+                  d[0] = 'C'.code.toByte()
+                  d[1] = 'S'.code.toByte()
+                  d[2] = 'P'.code.toByte()
+                  d[3] = kind.toByte()
+                  System.arraycopy(token, 0, d, 4, 8)
+                  sendRaw(d, to)
+              }
+
+              private fun run(s: DatagramSocket, announce: (List<String>) -> Unit) {
+                  try {
+                      val request = byteArrayOf(0, 1, 0, 0, 0x21, 0x12, 0xA4.toByte(), 0x42) + stunId
+                      try {
+                          val server = InetAddress.getAllByName("stun.l.google.com").first { it is java.net.Inet4Address }
+                          sendRaw(request, InetSocketAddress(server, 19302))
+                      } catch (e: Exception) {
+                      }
+                      val started = System.currentTimeMillis()
+                      while (mapped == null && !closed && System.currentTimeMillis() - started < 1500) Thread.sleep(100)
+                      if (closed) return
+                      val list = ArrayList(localAddresses(s.localPort))
+                      mapped?.let { list.add(it) }
+                      announce(list)
+                      var ticks = 0
+                      while (!closed) {
+                          ticks++
+                          val p = peer
+                          if (p != null) {
+                              if (ticks % 3 == 0) punch(1, p)
+                          } else if (System.currentTimeMillis() - started > 20000) {
+                              Log.i("CloudStation", "direct: no path between the phones, staying on the server")
+                              close()
+                              break
+                          } else {
+                              for (c in candidates) punch(1, c)
+                          }
+                          if (alive != wasUp) {
+                              wasUp = alive
+                              Log.i("CloudStation", if (wasUp) "direct: connected phone to phone" else "direct: lost, back to the server")
+                              onUp(wasUp)
+                          }
+                          Thread.sleep(200)
+                      }
+                  } catch (e: Exception) {
+                  }
+              }
+
+              private fun receiveLoop(s: DatagramSocket) {
+                  val buf = ByteArray(65536)
+                  while (!closed) {
+                      try {
+                          val p = DatagramPacket(buf, buf.size)
+                          s.receive(p)
+                          handle(buf, p.length, p.socketAddress)
+                      } catch (e: Exception) {
+                          if (closed || s.isClosed) break
+                      }
+                  }
+              }
+
+              private fun handle(d: ByteArray, n: Int, from: SocketAddress) {
+                  if (n >= 20 && d[0].toInt() == 1 && d[1].toInt() == 1) {
+                      stunReply(d, n)
+                      return
+                  }
+                  if (n < 12 || d[0] != 'C'.code.toByte() || d[1] != 'S'.code.toByte()) return
+                  for (i in 0 until 8) if (d[4 + i] != token[i]) return
+                  if (d[2] == 'P'.code.toByte()) {
+                      if (d[3].toInt() == 1) {
+                          punch(2, from)
+                          // a NAT may use a port nobody announced
+                          if (peer == null && from is InetSocketAddress && candidates.size < 16) candidates.addIfAbsent(from)
+                      } else if (d[3].toInt() == 2) {
+                          peer = from
+                          lastPong = System.currentTimeMillis()
+                      }
+                  } else if (d[2] == 'D'.code.toByte() && n >= 14) {
+                      val id = ((d[12].toInt() and 0xFF) shl 8) or (d[13].toInt() and 0xFF)
+                      onData(id, d.copyOfRange(14, n))
+                  }
+              }
+
+              // STUN (RFC 5389): the public server's answer says which address this phone has on the internet.
+              private fun stunReply(d: ByteArray, n: Int) {
+                  for (i in 0 until 12) if (d[8 + i] != stunId[i]) return
+                  fun u(i: Int) = d[i].toInt() and 0xFF
+                  var i = 20
+                  while (i + 4 <= n) {
+                      val type = (u(i) shl 8) or u(i + 1)
+                      val length = (u(i + 2) shl 8) or u(i + 3)
+                      if (type == 0x0020 && length >= 8 && i + 12 <= n && u(i + 5) == 1) {
+                          val port = ((u(i + 6) shl 8) or u(i + 7)) xor 0x2112
+                          val ip = "" + (u(i + 8) xor 0x21) + "." + (u(i + 9) xor 0x12) + "." + (u(i + 10) xor 0xA4) + "." + (u(i + 11) xor 0x42)
+                          mapped = ip + ":" + port
+                          return
+                      }
+                      i += 4 + (length + 3) / 4 * 4
+                  }
+              }
+
+              private fun localAddresses(port: Int): List<String> {
+                  val out = ArrayList<String>()
+                  try {
+                      for (nic in java.net.NetworkInterface.getNetworkInterfaces()) {
+                          if (!nic.isUp || nic.isLoopback) continue
+                          for (a in nic.inetAddresses) {
+                              if (a is java.net.Inet4Address && out.size < 6) out.add(a.hostAddress + ":" + port)
+                          }
+                      }
+                  } catch (e: Exception) {
+                  }
+                  return out
+              }
+          }
+
           /** Runs on the phone next to the PS4: forwards what the remote player sends to the PS4 and back. */
           class RelayHost(
               private val ps4Host: String,
               private val hostKey: String,
+              private val directAllowed: Boolean,
               private val onStatus: (String) -> Unit
           ) {
               private class TcpConn {
@@ -831,6 +1065,9 @@ jobs:
 
               @Volatile
               private var stopped = true
+
+              @Volatile
+              private var direct: CsDirect? = null
 
               @Volatile
               private var relay: RelaySocket? = null
@@ -902,6 +1139,20 @@ jobs:
                       RelayProto.TCP_DATA -> tcp[f.id]?.out?.put(f.payload)
                       RelayProto.TCP_CLOSE -> closeTcp(f.id)
                       RelayProto.UDP_DATA -> sendUdp(f.id, f.payload)
+                      RelayProto.DIRECT -> answerDirect(f.payload)
+                  }
+              }
+
+              // the player offers a direct path: answer with this phone's addresses (unless turned off)
+              private fun answerDirect(payload: ByteArray) {
+                  if (!directAllowed) return
+                  val (token, theirs) = CsDirect.parse(payload) ?: return
+                  direct?.close()
+                  val d = CsDirect(token, { id, data -> sendUdp(id, data) }, { _ -> })
+                  direct = d
+                  d.start { mine ->
+                      relay?.send(RelayProto.frame(RelayProto.DIRECT, 0, CsDirect.message(token, mine)))
+                      d.add(theirs)
                   }
               }
 
@@ -967,7 +1218,8 @@ jobs:
                               while (true) {
                                   val p = DatagramPacket(buf, buf.size)
                                   ns.receive(p)
-                                  relay?.send(RelayProto.frame(RelayProto.UDP_DATA, id, buf.copyOf(p.length)))
+                                  val data = buf.copyOf(p.length)
+                                  if (direct?.send(id, data) != true) relay?.send(RelayProto.frame(RelayProto.UDP_DATA, id, data))
                               }
                           } catch (e: Exception) {
                           }
@@ -987,6 +1239,8 @@ jobs:
               }
 
               private fun closeAll() {
+                  direct?.close()
+                  direct = null
                   for (id in tcp.keys.toList()) closeTcp(id)
                   for (s in udp.values) {
                       try {
@@ -1011,6 +1265,12 @@ jobs:
               private val udpPeers = ConcurrentHashMap<Int, SocketAddress>()
               private val udpIds = ConcurrentHashMap<SocketAddress, Int>()
               private var counter = 1
+
+              @Volatile
+              private var direct: CsDirect? = null
+
+              /** Called once the stream goes phone to phone. */
+              var onDirect: (() -> Unit)? = null
 
               @Volatile
               private var stopped = false
@@ -1040,7 +1300,7 @@ jobs:
                       url,
                       mapOf("Authorization" to ("Bearer " + token)),
                       { d -> handleFrame(d) },
-                      { _ -> },
+                      { text -> if (text.contains("\"ready\"")) offerDirect() },
                       { reason -> finish(reason) }
                   )
                   relay = r
@@ -1063,6 +1323,8 @@ jobs:
               }
 
               private fun shutdownLocal() {
+                  direct?.close()
+                  direct = null
                   try {
                       tcpServer?.close()
                   } catch (e: Exception) {
@@ -1078,6 +1340,22 @@ jobs:
                       }
                   }
                   tcp.clear()
+              }
+
+              private fun offerDirect() {
+                  if (stopped || direct != null) return
+                  val token = CsDirect.newToken()
+                  val d = CsDirect(token, { id, data -> deliverUdp(id, data) }, { up -> if (up) onDirect?.invoke() })
+                  direct = d
+                  d.start { mine -> relay?.send(RelayProto.frame(RelayProto.DIRECT, 0, CsDirect.message(token, mine))) }
+              }
+
+              private fun deliverUdp(id: Int, payload: ByteArray) {
+                  val peer = udpPeers[id] ?: return
+                  try {
+                      udpSocket?.send(DatagramPacket(payload, payload.size, peer))
+                  } catch (e: Exception) {
+                  }
               }
 
               // frames coming from the host (PS4 -> player)
@@ -1097,14 +1375,11 @@ jobs:
                           } catch (e: Exception) {
                           }
                       }
-                      RelayProto.UDP_DATA -> {
-                          val peer = udpPeers[f.id]
-                          if (peer != null) {
-                              try {
-                                  udpSocket?.send(DatagramPacket(f.payload, f.payload.size, peer))
-                              } catch (e: Exception) {
-                              }
-                          }
+                      RelayProto.UDP_DATA -> deliverUdp(f.id, f.payload)
+                      RelayProto.DIRECT -> {
+                          val answer = CsDirect.parse(f.payload)
+                          val d = direct
+                          if (answer != null && d != null && answer.first.contentEquals(d.token)) d.add(answer.second)
                       }
                   }
               }
@@ -1159,7 +1434,8 @@ jobs:
                               udpPeers[n] = peer
                               n
                           }
-                          relay?.send(RelayProto.frame(RelayProto.UDP_DATA, id, buf.copyOf(p.length)))
+                          val data = buf.copyOf(p.length)
+                          if (direct?.send(id, data) != true) relay?.send(RelayProto.frame(RelayProto.UDP_DATA, id, data))
                       } catch (e: Exception) {
                           if (stopped) break
                       }
@@ -1279,6 +1555,7 @@ jobs:
                       val p = RelayClientProxy(token, ticket) { reason ->
                           main.post { remoteClosed(app, reason, status) }
                       }
+                      p.onDirect = { main.post { Toast.makeText(app, CsL.t("Direct connection"), Toast.LENGTH_SHORT).show() } }
                       try {
                           p.start()
                       } catch (e: Exception) {
@@ -1484,7 +1761,8 @@ jobs:
 
               fun start(ctx: Context, hostKey: String, ps4Ip: String) {
                   stop()
-                  val h = RelayHost(ps4Ip, hostKey) { s -> setStatus(s) }
+                  val directOn = ctx.getSharedPreferences("cloudstation_direct", Context.MODE_PRIVATE).getBoolean("on", true)
+                  val h = RelayHost(ps4Ip, hostKey, directOn) { s -> setStatus(s) }
                   host = h
                   running = true
                   h.start()
@@ -2196,6 +2474,14 @@ jobs:
                       refresh()
                   }
                   statusCard.addView(button, gap(button, 14))
+
+                  val directBox = android.widget.CheckBox(this)
+                  directBox.text = CsL.t("Direct connection (faster; players see this phone's internet address)")
+                  directBox.setTextColor(Color.rgb(220, 228, 245))
+                  val directPrefs = getSharedPreferences("cloudstation_direct", MODE_PRIVATE)
+                  directBox.isChecked = directPrefs.getBoolean("on", true)
+                  directBox.setOnCheckedChangeListener { _, on -> directPrefs.edit().putBoolean("on", on).apply() }
+                  statusCard.addView(directBox, gap(directBox, 8))
 
                   val note = TextView(this)
                   note.text = CsL.t("Keep this phone plugged in and the app open while hosting.")
@@ -3300,6 +3586,8 @@ jobs:
                   "Press Play to open this game on the PS4." to "اضغط «العب» لفتح هذه اللعبة على الـPS4.",
                   "Opening the game on the PS4..." to "جارٍ فتح اللعبة على الـPS4...",
                   "Could not open the game on the PS4" to "تعذّر فتح اللعبة على الـPS4",
+                  "Direct connection" to "اتصال مباشر",
+                  "Direct connection (faster; players see this phone's internet address)" to "اتصال مباشر (أسرع، ويرى اللاعب عنوان الإنترنت لهذا الهاتف)",
                   "Play" to "العب",
                   "Back" to "رجوع",
                   "No games found in the PS4 folders" to "لم نجد ألعاباً في مجلدات الـPS4",
