@@ -1238,10 +1238,16 @@ jobs:
               @Volatile
               var pendingPlay: Boolean = false
 
+              /** Game to start on the PS4 as soon as the next connection is up (set by the Play button). */
+              @Volatile
+              var pendingLaunch: String? = null
+
               /** status() is called on the main thread. */
               fun startRemote(ctx: Context, status: (String) -> Unit) {
                   if (active) return
                   streamed = false
+                  val launch = pendingLaunch
+                  pendingLaunch = null
                   val app = ctx.applicationContext
                   Thread {
                       val say: (String) -> Unit = { m -> main.post { status(m) } }
@@ -1292,6 +1298,11 @@ jobs:
                       if (ok) {
                           main.post { openStream(app, c.second) }
                           say("Starting the game...")
+                          if (launch != null) {
+                              Thread.sleep(3000)
+                              val res = CloudStationGate.request(app, "/api/launch", "POST", JSONObject().put("titleId", launch), true)
+                              say(if (res != null && res.first == 200) "Opening the game on the PS4..." else "Could not open the game on the PS4")
+                          }
                       } else {
                           say("Connected, but the console could not be added")
                       }
@@ -2359,6 +2370,16 @@ jobs:
                                               val cmds = ArrayList<String>()
                                               for (k in 0 until arr.length()) cmds.add(arr.optString(k))
                                               if (cmds.contains("openApp")) csAgentGet(ps4Ip, "/launch/BREW00791")
+                                              for (cmd in cmds) {
+                                                  val game = cmd.removePrefix("launch:")
+                                                  if (game != cmd && Regex("[A-Z]{4}[0-9]{5}").matches(game)) {
+                                                      // the PS4 may still be waking from rest mode: try a few times
+                                                      for (attempt in 1..5) {
+                                                          if (csAgentGet(ps4Ip, "/launch/" + game) != null) break
+                                                          Thread.sleep(5000)
+                                                      }
+                                                  }
+                                              }
                                               if (cmds.contains("pad2")) {
                                                   Thread.sleep(3000)
                                                   csAgentGet(ps4Ip, "/event/pad2")
@@ -2909,6 +2930,8 @@ jobs:
               private var running: JSONObject? = null
               private var ps4 = "unknown"
               private var sel = 0
+              /** Phone held sideways: everything gets smaller so it all fits. */
+              private var compact = false
               private lateinit var bg: ImageView
               private lateinit var info: TextView
               private lateinit var empty: TextView
@@ -2954,6 +2977,7 @@ jobs:
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
                   CsL.load(this)
+                  compact = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
                   val frame = FrameLayout(this)
                   frame.setBackgroundColor(Color.rgb(2, 9, 23))
                   bg = ImageView(this)
@@ -2965,7 +2989,7 @@ jobs:
 
                   val root = LinearLayout(this)
                   root.orientation = LinearLayout.VERTICAL
-                  root.setPadding(dp(16), dp(40), dp(16), dp(20))
+                  root.setPadding(dp(16), dp(if (compact) 8 else 40), dp(16), dp(if (compact) 8 else 20))
 
                   val head = LinearLayout(this)
                   head.orientation = LinearLayout.HORIZONTAL
@@ -3002,8 +3026,8 @@ jobs:
                   adapter = Adapter()
                   list.adapter = adapter
                   list.clipToPadding = false
-                  list.setPadding(dp(4), dp(18), dp(4), dp(4))
-                  root.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(150)))
+                  list.setPadding(dp(4), dp(if (compact) 4 else 18), dp(4), dp(if (compact) 0 else 4))
+                  root.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(if (compact) 80 else 150)))
 
                   empty = TextView(this)
                   empty.setTextColor(Color.LTGRAY)
@@ -3016,10 +3040,10 @@ jobs:
                   detail.orientation = LinearLayout.VERTICAL
                   detail.visibility = View.GONE
                   gameName = TextView(this)
-                  gameName.textSize = 28f
+                  gameName.textSize = if (compact) 18f else 28f
                   gameName.typeface = Typeface.DEFAULT_BOLD
                   gameName.setTextColor(Color.WHITE)
-                  gameName.maxLines = 2
+                  gameName.maxLines = if (compact) 1 else 2
                   detail.addView(gameName)
                   gameId = TextView(this)
                   gameId.textSize = 14f
@@ -3029,7 +3053,7 @@ jobs:
                   note.textSize = 13f
                   note.setTextColor(Color.LTGRAY)
                   val nlp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                  nlp.topMargin = dp(10)
+                  nlp.topMargin = dp(if (compact) 2 else 10)
                   detail.addView(note, nlp)
 
                   val play = Button(this)
@@ -3040,9 +3064,15 @@ jobs:
                   play.typeface = Typeface.DEFAULT_BOLD
                   play.background = pill(0xFFFFFFFF.toInt())
                   play.setOnClickListener { playSelected() }
-                  val plp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56))
-                  plp.topMargin = dp(16)
-                  detail.addView(play, plp)
+                  // sideways: the three buttons share one row
+                  val buttons = LinearLayout(this)
+                  buttons.orientation = if (compact) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+                  fun slot(height: Int, top: Int, weight: Float): LinearLayout.LayoutParams {
+                      val lp = if (compact) LinearLayout.LayoutParams(0, dp(40), weight) else LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(height))
+                      if (compact) lp.marginEnd = dp(8) else lp.topMargin = dp(top)
+                      return lp
+                  }
+                  buttons.addView(play, slot(56, 16, 1.4f))
 
                   val two = Button(this)
                   two.text = CsL.t("Two players")
@@ -3052,9 +3082,7 @@ jobs:
                   two.setOnClickListener {
                       CloudStationRemote.twoPlayer(this, null) { m -> Toast.makeText(this, CsL.t(m), Toast.LENGTH_LONG).show() }
                   }
-                  val tlp2 = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48))
-                  tlp2.topMargin = dp(10)
-                  detail.addView(two, tlp2)
+                  buttons.addView(two, slot(48, 10, 1f))
 
                   val acc = Button(this)
                   acc.text = CsL.t("Switch account")
@@ -3062,7 +3090,8 @@ jobs:
                   acc.setTextColor(Color.LTGRAY)
                   acc.setBackgroundColor(Color.TRANSPARENT)
                   acc.setOnClickListener { startActivity(Intent(this, ProfilePickerActivity::class.java)) }
-                  detail.addView(acc, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44)))
+                  buttons.addView(acc, slot(44, 0, 1f))
+                  detail.addView(buttons, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
                   root.addView(detail, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
                   frame.addView(root, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -3075,11 +3104,12 @@ jobs:
                       Toast.makeText(this, CsL.t("Already connected"), Toast.LENGTH_SHORT).show()
                       return
                   }
-                  val noGameOpen = (running?.optString("name", "") ?: "").isEmpty()
+                  val id = cusa(games.getOrNull(sel)?.optString("titleId", "") ?: "")
+                  val runId = cusa(running?.optString("titleId", "") ?: "")
+                  // start the chosen game on the PS4, unless it is the one already open
+                  if (id.isNotEmpty() && id != runId) CloudStationRemote.pendingLaunch = id
                   finish()
-                  CloudStationRemote.startRemote(this) { m -> Toast.makeText(applicationContext, m, Toast.LENGTH_LONG).show() }
-                  // like on iPhone: with no game open, the PS4 opens the CloudStation screen
-                  if (noGameOpen) CloudStationRemote.twoPlayer(this, null) { }
+                  CloudStationRemote.startRemote(this) { m -> Toast.makeText(applicationContext, CsL.t(m), Toast.LENGTH_LONG).show() }
               }
 
               private fun select(i: Int) {
@@ -3096,7 +3126,7 @@ jobs:
                   note.text = when {
                       same -> "This game is open on the PS4 now. You will join it."
                       runName.isNotEmpty() -> "Another game is open now: " + runName + ". You will join it; pick this one from the PS4 home."
-                      else -> "The PS4 home opens, then pick this game."
+                      else -> "Press Play to open this game on the PS4."
                   }
                   bg.load(artOf(g)) {
                       crossfade(true)
@@ -3142,11 +3172,11 @@ jobs:
               private inner class Adapter : RecyclerView.Adapter<Holder>() {
                   override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
                       val slot = FrameLayout(this@GamesActivity)
-                      slot.layoutParams = RecyclerView.LayoutParams(dp(128), dp(128))
+                      slot.layoutParams = RecyclerView.LayoutParams(dp(if (compact) 72 else 128), dp(if (compact) 72 else 128))
                       val cover = ImageView(this@GamesActivity)
                       cover.scaleType = ImageView.ScaleType.CENTER_CROP
                       round(cover, 20)
-                      slot.addView(cover, FrameLayout.LayoutParams(dp(92), dp(92), Gravity.CENTER))
+                      slot.addView(cover, FrameLayout.LayoutParams(dp(if (compact) 52 else 92), dp(if (compact) 52 else 92), Gravity.CENTER))
                       return Holder(slot, cover)
                   }
 
@@ -3155,7 +3185,7 @@ jobs:
                   override fun onBindViewHolder(h: Holder, position: Int) {
                       val g = games[position]
                       val on = position == sel
-                      val size = if (on) dp(122) else dp(92)
+                      val size = dp(if (compact) (if (on) 68 else 52) else (if (on) 122 else 92))
                       val lp = FrameLayout.LayoutParams(size, size, Gravity.CENTER)
                       h.cover.layoutParams = lp
                       val ring = GradientDrawable()
@@ -3267,7 +3297,9 @@ jobs:
                   "No games yet.\nThe owner has to link a PSN account on the host phone." to "لا توجد ألعاب بعد.\nعلى المالك إضافة الألعاب من تطبيق الأدمن.",
                   "Loading…" to "جاري التحميل…",
                   "This game is open on the PS4 now. You will join it." to "هذه اللعبة مفتوحة على الـPS4 الآن. ستنضم إليها.",
-                  "The PS4 home opens, then pick this game." to "تفتح الشاشة الرئيسية للـPS4 ثم اختر هذه اللعبة.",
+                  "Press Play to open this game on the PS4." to "اضغط «العب» لفتح هذه اللعبة على الـPS4.",
+                  "Opening the game on the PS4..." to "جارٍ فتح اللعبة على الـPS4...",
+                  "Could not open the game on the PS4" to "تعذّر فتح اللعبة على الـPS4",
                   "Play" to "العب",
                   "Back" to "رجوع",
                   "No games found in the PS4 folders" to "لم نجد ألعاباً في مجلدات الـPS4",

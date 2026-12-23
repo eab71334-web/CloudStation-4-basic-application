@@ -452,7 +452,7 @@ struct SettingsView: View {
             Toggle(isOn: $csAutoOpenPS4) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(csT("Open CloudStation on the PS4 automatically"))
-                    Text(csT("When you press Play and no game is open"))
+                    Text(csT("When a controller connects during play"))
                         .font(.caption)
                         .foregroundColor(.secondary)
                 }

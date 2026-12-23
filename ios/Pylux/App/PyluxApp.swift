@@ -460,6 +460,14 @@ final class CloudStationGate: ObservableObject {
     }
 
     /// "Two players": asks the PS4 (through the host phone) to open the CloudStation app. Returns a message for the screen.
+    /// Asks the host phone to start this game on the PS4 (through the PS4 agent).
+    func requestLaunch(_ titleId: String) async -> String {
+        guard let (status, _) = await request("/api/launch", body: ["titleId": titleId]) else { return csT("No connection") }
+        if status == 200 { return csT("Opening the game on the PS4…") }
+        if status == 409 { return csT("Press Play first, then try again.") }
+        return csT("Error") + " \(status)"
+    }
+
     func requestTwoPlayer(event: String = "") async -> String {
         guard let (status, obj) = await request("/api/twoplayer", body: event.isEmpty ? [:] : ["event": event]) else { return csT("No connection") }
         if status == 200 { return csT("Signal sent. The PS4 opens CloudStation-4 in a moment.") }
@@ -1441,6 +1449,20 @@ final class HostModeModel: ObservableObject {
                 try? await Task.sleep(nanoseconds: 3_000_000_000)   // let the app come to the front first
                 let r = await csAgentFetch(ip: ip, path: "/event/pad2", max: 4000)
                 CsDiag.log("pad2 -> " + (r.flatMap { String(data: $0, encoding: .utf8) } ?? "agent did not answer"))
+            } else if c.hasPrefix("launch:") {
+                let id = String(c.dropFirst(7))
+                guard id.range(of: "^[A-Z]{4}[0-9]{5}$", options: .regularExpression) != nil else { continue }
+                Task {
+                    // the PS4 may still be waking from rest mode: try a few times
+                    for attempt in 1...5 {
+                        if let r = await csAgentFetch(ip: ip, path: "/launch/\(id)", max: 4000) {
+                            CsDiag.log("launch \(id) -> " + (String(data: r, encoding: .utf8) ?? "?"))
+                            return
+                        }
+                        CsDiag.log("launch \(id): agent did not answer (\(attempt))")
+                        try? await Task.sleep(nanoseconds: 5_000_000_000)
+                    }
+                }
             }
         }
     }
@@ -2000,6 +2022,11 @@ struct GamesView: View {
     @State private var loaded = false
     @State private var selectedId = ""
     @State private var twoPlayerMsg = ""
+    @Environment(\.verticalSizeClass) private var vSize
+    /// Phone held sideways: everything gets smaller so it all fits.
+    private var compact: Bool { vSize == .compact }
+    /// The green "PS4" bar lies over the top of this screen; leave room for it.
+    private var bannerShown: Bool { !gate.hostState.isEmpty && !gate.remoteActive }
 
     private var current: CsGame? { info.games.first { $0.id == selectedId } ?? info.games.first }
     private var rtl: LayoutDirection { csArabic ? .rightToLeft : .leftToRight }
@@ -2017,7 +2044,7 @@ struct GamesView: View {
         let same = !info.runningId.isEmpty && (info.runningId.components(separatedBy: "_").first ?? "") == g.cusa
         if same { return csT("This game is open on the PS4 now. You will join it.") }
         if !info.runningName.isEmpty { return csT("Another game is open now:") + " \(info.runningName)" }
-        return csT("The PS4 home opens, then pick this game.")
+        return csT("Press Play to open this game on the PS4.")
     }
 
     var body: some View {
@@ -2034,7 +2061,7 @@ struct GamesView: View {
             } else if let g = current {
                 VStack(spacing: 0) {
                     iconRow
-                        .padding(.top, 14)
+                        .padding(.top, bannerShown ? 62 : (compact ? 4 : 14))
                     Spacer(minLength: 0)
                     details(g)
                 }
@@ -2073,7 +2100,7 @@ struct GamesView: View {
     private var iconRow: some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 12) {
+                LazyHStack(spacing: compact ? 9 : 12) {
                     ForEach(info.games) { g in
                         let sel = g.id == current?.id
                         AsyncImage(url: g.cover) { phase in
@@ -2082,7 +2109,7 @@ struct GamesView: View {
                             default: Color.white.opacity(0.12)
                             }
                         }
-                        .frame(width: sel ? 84 : 64, height: sel ? 84 : 64)
+                        .frame(width: sel ? (compact ? 56 : 84) : (compact ? 44 : 64), height: sel ? (compact ? 56 : 84) : (compact ? 44 : 64))
                         .clipShape(RoundedRectangle(cornerRadius: sel ? 18 : 14))
                         .overlay(RoundedRectangle(cornerRadius: sel ? 18 : 14).stroke(Color.white, lineWidth: sel ? 3 : 0))
                         .opacity(sel ? 1 : 0.7)
@@ -2095,75 +2122,94 @@ struct GamesView: View {
                     }
                 }
                 .padding(.horizontal, 16)
-                .padding(.vertical, 8)
+                .padding(.vertical, compact ? 4 : 8)
             }
             .onChange(of: selectedId) { id in
                 withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) }
             }
         }
-        .frame(height: 100)
+        .frame(height: compact ? 66 : 100)
+    }
+
+    private func play(_ g: CsGame) {
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        let alreadyOpen = !info.runningId.isEmpty && (info.runningId.components(separatedBy: "_").first ?? "") == g.cusa
+        Task {
+            await gate.startRemote()
+            if !alreadyOpen && gate.remoteActive {
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                twoPlayerMsg = await gate.requestLaunch(g.cusa)
+            }
+        }
+    }
+
+    private func playButton(_ g: CsGame) -> some View {
+        Button { play(g) } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "play.fill")
+                Text(csT("Play")).font(.system(size: compact ? 16 : 19, weight: .bold))
+            }
+            .foregroundColor(.black)
+            .frame(maxWidth: .infinity)
+            .frame(height: compact ? 40 : 54)
+            .background(Color.white)
+            .clipShape(Capsule())
+        }
+        .disabled(gate.remoteActive)
+        .opacity(gate.remoteActive ? 0.5 : 1)
+    }
+
+    private var twoButton: some View {
+        Button {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            Task { twoPlayerMsg = await gate.requestTwoPlayer() }
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "person.2.fill")
+                Text(csT("Two players")).font(.system(size: compact ? 14 : 16, weight: .semibold))
+            }
+            .foregroundColor(.white)
+            .frame(maxWidth: .infinity)
+            .frame(height: compact ? 40 : 46)
+            .background(.ultraThinMaterial.opacity(0.7))
+            .clipShape(Capsule())
+        }
     }
 
     private func details(_ g: CsGame) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: compact ? 5 : 12) {
             Text(g.name.isEmpty ? g.titleId : g.name)
-                .font(.system(size: 30, weight: .bold))
+                .font(.system(size: compact ? 20 : 30, weight: .bold))
                 .foregroundColor(.white)
-                .lineLimit(3)
+                .lineLimit(compact ? 1 : 3)
                 .shadow(color: .black.opacity(0.6), radius: 6)
             Text(note(for: g))
-                .font(.footnote)
+                .font(compact ? .caption2 : .footnote)
                 .foregroundColor(.white.opacity(0.8))
-            Button {
-                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                let idle = info.runningId.isEmpty
-                Task {
-                    await gate.startRemote()
-                    // PS4 shows the CloudStation screen by itself (not when a game is already running: it would pause it)
-                    let auto = UserDefaults.standard.object(forKey: "cs.autoOpenPS4") as? Bool ?? true
-                    if auto && idle && gate.remoteActive {
-                        try? await Task.sleep(nanoseconds: 3_000_000_000)
-                        twoPlayerMsg = await gate.requestTwoPlayer()
-                    }
+                .lineLimit(compact ? 1 : nil)
+            if compact {
+                HStack(spacing: 10) {
+                    playButton(g)
+                    twoButton
                 }
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "play.fill")
-                    Text(csT("Play")).font(.system(size: 19, weight: .bold))
-                }
-                .foregroundColor(.black)
-                .frame(maxWidth: .infinity)
-                .frame(height: 54)
-                .background(Color.white)
-                .clipShape(Capsule())
-            }
-            .disabled(gate.remoteActive)
-            .opacity(gate.remoteActive ? 0.5 : 1)
-            Button {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                Task { twoPlayerMsg = await gate.requestTwoPlayer() }
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "person.2.fill")
-                    Text(csT("Two players")).font(.system(size: 16, weight: .semibold))
-                }
-                .foregroundColor(.white)
-                .frame(maxWidth: .infinity)
-                .frame(height: 46)
-                .background(.ultraThinMaterial.opacity(0.7))
-                .clipShape(Capsule())
+            } else {
+                playButton(g)
+                twoButton
             }
             if !twoPlayerMsg.isEmpty {
-                Text(twoPlayerMsg).font(.footnote).foregroundColor(.white.opacity(0.85))
+                Text(twoPlayerMsg).font(compact ? .caption2 : .footnote).foregroundColor(.white.opacity(0.85))
+                    .lineLimit(compact ? 1 : nil)
             }
-            HStack(spacing: 10) {
-                infoCard(csT("Status"), stateText)
-                infoCard(csT("Last played"), g.lastPlayed.count >= 10 ? String(g.lastPlayed.prefix(10)) : "—")
-                infoCard(csT("Game ID"), g.cusa)
+            if !compact {
+                HStack(spacing: 10) {
+                    infoCard(csT("Status"), stateText)
+                    infoCard(csT("Last played"), g.lastPlayed.count >= 10 ? String(g.lastPlayed.prefix(10)) : "—")
+                    infoCard(csT("Game ID"), g.cusa)
+                }
             }
         }
         .padding(.horizontal, 18)
-        .padding(.bottom, 96)
+        .padding(.bottom, compact ? 12 : 96)
     }
 
     private func infoCard(_ title: String, _ value: String) -> some View {
@@ -2850,6 +2896,8 @@ private let csAr: [String: String] = [
     "This game is open on the PS4 now. You will join it.": "هذه اللعبة مفتوحة على الـPS4 الآن. ستنضم إليها.",
     "The PS4 home opens, then pick this game.": "تفتح الشاشة الرئيسية للـPS4 ثم اختر هذه اللعبة.",
     "Play": "العب",
+    "Press Play to open this game on the PS4.": "اضغط «العب» لفتح هذه اللعبة على الـPS4.",
+    "Opening the game on the PS4…": "جارٍ فتح اللعبة على الـPS4…",
     "Back": "رجوع",
     "No games found in the PS4 folders": "لم نجد ألعاباً في مجلدات الـPS4",
     "Guide": "الدليل",
@@ -2860,7 +2908,7 @@ private let csAr: [String: String] = [
 
 private let csAr2: [String: String] = [
     "Screen orientation": "اتجاه الشاشة", "Portrait": "طولي", "Landscape": "عرضي", "Games always play in landscape": "اللعب يكون دائماً بالعرض",
-    "Open CloudStation on the PS4 automatically": "فتح CloudStation على الـPS4 تلقائياً", "When you press Play and no game is open": "عند الضغط على «العب» وعدم وجود لعبة مفتوحة",
+    "Open CloudStation on the PS4 automatically": "فتح CloudStation على الـPS4 تلقائياً", "When a controller connects during play": "عند توصيل يد أثناء اللعب", "Error": "خطأ",
     "Two players": "لاعبان", "Signal sent. The PS4 opens CloudStation-4 in a moment.": "أُرسلت الإشارة. سيفتح الـPS4 تطبيق CloudStation-4 بعد لحظة.", "Press Play first, then try again.": "اضغط «العب» أولاً ثم أعد المحاولة.",
     "Who's playing?": "من يلعب؟", "Add account": "إضافة حساب", "Switch account": "تبديل الحساب", "Remove from this phone": "إزالة من هذا الهاتف",
     "PS4 is on": "الـPS4 يعمل", "Another game is open now:": "لعبة أخرى مفتوحة الآن:", "Last played": "آخر لعب", "Game ID": "معرّف اللعبة",
