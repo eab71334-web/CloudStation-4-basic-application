@@ -3217,6 +3217,68 @@ jobs:
           }
 
           /** CloudStation home: "Devices" (the shared PS4 as one big card) and "Games" (cover grid with a pop-up Play). */
+          /**
+           * A frosted "liquid glass" panel: the blurred part of the picture behind it, a light tint and a bright rim.
+           * With no picture it is just the tint and the rim.
+           */
+          class GlassDrawable(private val panel: View?, private val art: ImageView?, private val radius: Float) : Drawable() {
+              private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+
+              private fun blurred(w: Int, h: Int): android.graphics.Bitmap? {
+                  val v = panel ?: return null
+                  val src = art ?: return null
+                  val picture = src.drawable ?: return null
+                  val at = IntArray(2)
+                  val from = IntArray(2)
+                  v.getLocationInWindow(at)
+                  src.getLocationInWindow(from)
+                  return try {
+                      val tiny = android.graphics.Bitmap.createBitmap(maxOf(1, w / 28), maxOf(1, h / 28), android.graphics.Bitmap.Config.ARGB_8888)
+                      val c = Canvas(tiny)
+                      c.scale(tiny.width.toFloat() / w, tiny.height.toFloat() / h)
+                      c.translate((from[0] - at[0]).toFloat(), (from[1] - at[1]).toFloat())
+                      c.concat(src.imageMatrix)
+                      picture.draw(c)
+                      // a middle step keeps the blur smooth instead of blocky
+                      android.graphics.Bitmap.createScaledBitmap(tiny, maxOf(1, w / 7), maxOf(1, h / 7), true)
+                  } catch (e: Exception) {
+                      null
+                  }
+              }
+
+              override fun draw(canvas: Canvas) {
+                  if (bounds.isEmpty) return
+                  val r = android.graphics.RectF(bounds)
+                  val round = android.graphics.Path()
+                  round.addRoundRect(r, radius, radius, android.graphics.Path.Direction.CW)
+                  canvas.save()
+                  canvas.clipPath(round)
+                  paint.shader = null
+                  paint.style = Paint.Style.FILL
+                  paint.color = Color.WHITE
+                  blurred(bounds.width(), bounds.height())?.let {
+                      canvas.drawBitmap(it, null, r, paint)
+                      canvas.drawColor(0x40000000)
+                  }
+                  paint.shader = android.graphics.LinearGradient(r.left, r.top, r.left, r.bottom,
+                      intArrayOf(0x40FFFFFF, 0x14FFFFFF, 0x26FFFFFF), null, android.graphics.Shader.TileMode.CLAMP)
+                  canvas.drawRect(r, paint)
+                  canvas.restore()
+                  // the rim catches the light on the top left and bottom right
+                  paint.style = Paint.Style.STROKE
+                  paint.strokeWidth = maxOf(2f, radius / 18f)
+                  paint.shader = android.graphics.LinearGradient(r.left, r.top, r.right, r.bottom,
+                      intArrayOf(0xB3FFFFFF.toInt(), 0x1AFFFFFF, 0x66FFFFFF), null, android.graphics.Shader.TileMode.CLAMP)
+                  r.inset(paint.strokeWidth / 2, paint.strokeWidth / 2)
+                  canvas.drawRoundRect(r, radius, radius, paint)
+              }
+
+              override fun setAlpha(alpha: Int) {}
+              override fun setColorFilter(filter: android.graphics.ColorFilter?) {}
+              @Deprecated("Deprecated in Java")
+              override fun getOpacity(): Int = android.graphics.PixelFormat.TRANSLUCENT
+          }
+
           class GamesActivity : Activity() {
               companion object {
                   private var tab = 0
@@ -3243,6 +3305,7 @@ jobs:
               private lateinit var empty: TextView
               private lateinit var adapter: Adapter
               private lateinit var popup: FrameLayout
+              private lateinit var heroBar: LinearLayout
 
               private val poll = object : Runnable {
                   override fun run() {
@@ -3310,6 +3373,8 @@ jobs:
                   return b
               }
 
+              private fun glass(radius: Int, panel: View? = null, art: ImageView? = null): Drawable = GlassDrawable(panel, art, dp(radius).toFloat())
+
               private fun full(height: Int = ViewGroup.LayoutParams.WRAP_CONTENT) = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, height)
 
               private fun cover() = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
@@ -3329,7 +3394,7 @@ jobs:
                   val head = LinearLayout(this)
                   head.gravity = Gravity.CENTER_VERTICAL
                   val tabs = LinearLayout(this)
-                  tabs.background = box(0x14FFFFFF, 24)
+                  tabs.background = glass(24)
                   tabs.setPadding(dp(3), dp(3), dp(3), dp(3))
                   tabDevices = text(14f, Color.WHITE, true)
                   tabGames = text(14f, Color.WHITE, true)
@@ -3344,6 +3409,7 @@ jobs:
                   head.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
                   val menu = button(CsL.t("Menu"), 0x1FFFFFFF, Color.WHITE)
                   menu.setOnClickListener { finish() }
+                  menu.background = glass(22)
                   head.addView(menu, LinearLayout.LayoutParams(dp(92), dp(40)))
                   root.addView(head, full())
 
@@ -3414,8 +3480,9 @@ jobs:
                   hero.addView(titles, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP))
 
                   val bar = LinearLayout(this)
+                  heroBar = bar
                   bar.gravity = Gravity.CENTER_VERTICAL
-                  bar.background = box(0xCC1B1F2A.toInt(), 18)
+                  bar.background = glass(22, bar, heroArt)
                   bar.setPadding(dp(14), dp(10), dp(10), dp(10))
                   val console = LinearLayout(this)
                   console.orientation = LinearLayout.VERTICAL
@@ -3432,10 +3499,11 @@ jobs:
                   val blp = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM)
                   blp.setMargins(dp(12), 0, dp(12), dp(12))
                   hero.addView(bar, blp)
-                  column.addView(hero, full(dp(if (compact) 180 else 270)))
+                  column.addView(hero, full(dp(if (compact) 180 else 310)))
 
                   val account = button(CsL.t("Switch account"), 0x1FFFFFFF, Color.WHITE)
                   account.setOnClickListener { startActivity(Intent(this, ProfilePickerActivity::class.java)) }
+                  account.background = glass(22)
                   val alp = full(dp(44))
                   alp.topMargin = dp(12)
                   column.addView(account, alp)
@@ -3452,7 +3520,7 @@ jobs:
                   search.setTextColor(Color.WHITE)
                   search.textSize = 15f
                   search.isSingleLine = true
-                  search.background = box(0x1AFFFFFF, 22)
+                  search.background = glass(22)
                   search.setPadding(dp(16), 0, dp(16), 0)
                   search.addTextChangedListener(object : android.text.TextWatcher {
                       override fun beforeTextChanged(t: CharSequence?, a: Int, b: Int, c: Int) {}
@@ -3501,7 +3569,11 @@ jobs:
                   heroName.text = nameOf(g)
                   val played = g.optString("lastPlayed", "")
                   heroPlayed.text = if (played.length >= 10) CsL.t("Last played ") + played.substring(0, 10) else ""
-                  heroArt.load(artOf(g)) { crossfade(true) }
+                  heroArt.load(artOf(g)) {
+                      // the glass panel reads the pixels, which hardware bitmaps do not allow
+                      allowHardware(false)
+                      listener(onSuccess = { _, _ -> heroBar.postInvalidate() })
+                  }
               }
 
               private fun paintState() {
@@ -3544,20 +3616,19 @@ jobs:
 
               private fun openGame(g: JSONObject) {
                   popup.removeAllViews()
-                  val card = LinearLayout(this)
-                  card.orientation = if (compact) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
-                  card.background = box(0xFF141729.toInt(), 24)
+                  val card = FrameLayout(this)
+                  card.background = box(0xFF141729.toInt(), 28)
                   card.isClickable = true
-                  clip(card, 24)
+                  clip(card, 28)
                   val art = ImageView(this)
                   art.scaleType = ImageView.ScaleType.CENTER_CROP
-                  art.load(artOf(g)) { crossfade(true) }
-                  card.addView(art, if (compact) LinearLayout.LayoutParams(dp(240), dp(230)) else full(dp(240)))
+                  card.addView(art, cover())
 
                   val info = LinearLayout(this)
                   info.orientation = LinearLayout.VERTICAL
-                  info.setPadding(dp(16), dp(if (compact) 12 else 16), dp(16), dp(if (compact) 12 else 16))
-                  val name = text(if (compact) 18f else 22f, Color.WHITE, true)
+                  info.setPadding(dp(16), dp(12), dp(16), dp(14))
+                  info.background = glass(22, info, art)
+                  val name = text(18f, Color.WHITE, true)
                   name.text = nameOf(g)
                   name.maxLines = 2
                   info.addView(name)
@@ -3580,6 +3651,7 @@ jobs:
                   }
                   row.addView(play, LinearLayout.LayoutParams(0, dp(46), 1f))
                   val two = button(CsL.t("Two players"), 0x33FFFFFF, Color.WHITE)
+                  two.background = glass(23)
                   two.setOnClickListener {
                       popup.visibility = View.GONE
                       CloudStationRemote.twoPlayer(this, null) { m -> Toast.makeText(this, CsL.t(m), Toast.LENGTH_LONG).show() }
@@ -3590,10 +3662,15 @@ jobs:
                   val rlp = full()
                   rlp.topMargin = dp(12)
                   info.addView(row, rlp)
-                  card.addView(info, if (compact) LinearLayout.LayoutParams(dp(320), ViewGroup.LayoutParams.WRAP_CONTENT) else full())
+                  val ilp = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM)
+                  ilp.setMargins(dp(10), 0, dp(10), dp(10))
+                  card.addView(info, ilp)
+                  art.load(artOf(g)) {
+                      allowHardware(false)
+                      listener(onSuccess = { _, _ -> info.postInvalidate() })
+                  }
 
-                  val width = if (compact) ViewGroup.LayoutParams.WRAP_CONTENT else ViewGroup.LayoutParams.MATCH_PARENT
-                  val clp = FrameLayout.LayoutParams(width, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER)
+                  val clp = FrameLayout.LayoutParams(if (compact) dp(460) else ViewGroup.LayoutParams.MATCH_PARENT, dp(if (compact) 310 else 440), Gravity.CENTER)
                   clp.setMargins(dp(24), dp(12), dp(24), dp(12))
                   popup.addView(card, clp)
                   popup.visibility = View.VISIBLE
