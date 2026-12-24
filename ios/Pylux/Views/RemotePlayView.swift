@@ -10,7 +10,6 @@ struct RemotePlayView: View {
     @EnvironmentObject var hostStore: HostStore
     @EnvironmentObject private var gate: CloudStationGate
     @State private var games = CsGamesInfo()
-    @State private var showFabMenu = false
     @State private var showRegistration = false
     @State private var showAddManual = false
     @State private var showStandbyAlert = false
@@ -35,9 +34,6 @@ struct RemotePlayView: View {
             } else {
                 hostListView
             }
-
-            // FAB - bottom right (matches Android's FloatingActionButton)
-            fabOverlay
         }
         .task {
             if let i = await gate.fetchGames() { games = i }
@@ -198,7 +194,7 @@ struct RemotePlayView: View {
                     )
                 }
             }
-            .padding(.bottom, 96) // room for FAB
+            .padding(.bottom, 80) // room for the bottom buttons
         }
     }
 
@@ -210,92 +206,6 @@ struct RemotePlayView: View {
                 ?? CsGame(titleId: id, name: dh.discoveredHost.runningAppName ?? "", image: "", lastPlayed: "")
         }
         return games.games.filter { !$0.lastPlayed.isEmpty }.max(by: { $0.lastPlayed < $1.lastPlayed })
-    }
-
-    // MARK: - FAB with speed dial (matches Android's FloatingActionButton + speed dial)
-
-    private var fabOverlay: some View {
-        ZStack {
-            // Dimmed background when speed dial expanded
-            if showFabMenu {
-                Color.black.opacity(0.3)
-                    .ignoresSafeArea()
-                    .onTapGesture { showFabMenu = false }
-            }
-
-            VStack {
-                Spacer()
-                HStack {
-                    Spacer()
-                    VStack(alignment: .trailing, spacing: 16) {
-                        if showFabMenu {
-                            if isLoggedIn {
-                                fabMenuItem(title: "Refresh Consoles List", icon: "arrow.clockwise") {
-                                    hostStore.setDiscoveryActive(true)
-                                    showFabMenu = false
-                                }
-                            } else {
-                                fabMenuItem(title: "Sign In to Add Consoles", icon: "person.circle") {
-                                    showFabMenu = false
-                                    onSignInTapped()
-                                }
-                            }
-                            fabMenuItem(title: "Manually Register Console", icon: "key.fill") {
-                                showFabMenu = false
-                                showRegistration = true
-                            }
-                            fabMenuItem(title: "Manually Add Console", icon: "plus.circle.fill") {
-                                showFabMenu = false
-                                showAddManual = true
-                            }
-                        }
-
-                        // Main FAB
-                        Button {
-                            withAnimation(.spring(response: 0.3)) {
-                                showFabMenu.toggle()
-                            }
-                        } label: {
-                            Image(systemName: showFabMenu ? "xmark" : "plus")
-                                .font(.system(size: 24, weight: .medium))
-                                .foregroundColor(.white)
-                                .frame(width: 56, height: 56)
-                                .background(Circle().fill(Color.accentColor))
-                                .shadow(radius: 4)
-                        }
-                    }
-                    .padding(.trailing, 16)
-                    .padding(.bottom, 16)
-                }
-            }
-        }
-    }
-
-    private func fabMenuItem(title: String, icon: String, action: @escaping () -> Void) -> some View {
-        HStack(spacing: 16) {
-            Button(action: action) {
-                Text(title)
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundColor(.primary)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8)
-                            .fill(Color(.systemBackground))
-                            .shadow(radius: 2)
-                    )
-            }
-
-            Button(action: action) {
-                Image(systemName: icon)
-                    .font(.system(size: 18))
-                    .foregroundColor(.white)
-                    .frame(width: 40, height: 40)
-                    .background(Circle().fill(Color.accentColor))
-                    .shadow(radius: 2)
-            }
-        }
-        .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 
     // MARK: - Host triggered (matches Android's hostTriggered + handlePsnHostTriggered)
