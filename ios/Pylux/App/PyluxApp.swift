@@ -1504,54 +1504,8 @@ struct RemoteOverlay: View {
     @ObservedObject private var diag = CsDiag.shared
     @State private var showHost = false
 
-    private var stateText: String {
-        let word: String
-        switch gate.hostState {
-        case "available": word = "● متاح"
-        case "busy": word = "● مشغول"
-        case "offline": word = "● غير متصل"
-        default: return ""
-        }
-        return gate.queuePosition > 0 ? "\(word)  •  دورك رقم \(gate.queuePosition)" : word
-    }
-
-    private var stateColor: Color {
-        switch gate.hostState {
-        case "available": return .green
-        case "busy": return .orange
-        default: return .gray
-        }
-    }
-
-    private var buttonTitle: String {
-        if gate.remoteActive { return csT("Stop remote") }
-        if gate.queuePosition > 0 && gate.hostState != "available" { return "خروج من الدور" }
-        if gate.hostState == "busy" { return "انتظر دوري" }
-        return "Remote"
-    }
-
-    private func press() async {
-        if gate.remoteActive {
-            gate.stopRemote()
-        } else if gate.queuePosition > 0 && gate.hostState != "available" {
-            await gate.leaveQueue()
-        } else if gate.hostState == "busy" {
-            await gate.joinQueue()
-        } else {
-            await gate.startRemote()
-        }
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if !gate.remoteActive && !stateText.isEmpty {
-                Text(stateText)
-                    .font(.footnote.weight(.semibold))
-                    .foregroundColor(stateColor)
-                    .padding(6)
-                    .background(Color.black.opacity(0.6))
-                    .cornerRadius(8)
-            }
             if gate.remoteActive { CsHud(gate: gate) }
             if !gate.remoteStatus.isEmpty {
                 Text(gate.remoteStatus)
@@ -1569,18 +1523,19 @@ struct RemoteOverlay: View {
                     .onTapGesture { UIPasteboard.general.string = diag.text }
             }
             HStack(spacing: 8) {
-                Button {
-                    Task { await press() }
-                } label: {
-                    Label(buttonTitle, systemImage: "play.fill")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                        .background(Color(red: 0.0, green: 0.62, blue: 0.89))
-                        .cornerRadius(20)
+                if gate.remoteActive {
+                    Button {
+                        gate.stopRemote()
+                    } label: {
+                        Label(csT("Stop remote"), systemImage: "stop.fill")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                            .background(Color(red: 0.0, green: 0.62, blue: 0.89))
+                            .cornerRadius(20)
+                    }
                 }
-                .disabled(!gate.remoteActive && gate.hostState == "offline")
                 Button {
                     showHost = true
                 } label: {
@@ -2385,7 +2340,7 @@ struct GamesView: View {
             withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { picked = g }
         } label: {
             VStack(alignment: .leading, spacing: 6) {
-                CsGameImage(url: g.cover)
+                CsGameImage(url: g.cover, title: g.name.isEmpty ? g.titleId : g.name)
                     .aspectRatio(1, contentMode: .fit)
                     .clipShape(RoundedRectangle(cornerRadius: 16))
                     .overlay(RoundedRectangle(cornerRadius: 16).stroke(isRunning(g) ? Color.green : Color.white.opacity(0.12), lineWidth: isRunning(g) ? 3 : 1))
@@ -2513,11 +2468,20 @@ struct GamesView: View {
 /// Game artwork that fills whatever frame it is given.
 struct CsGameImage: View {
     let url: URL?
+    /// Shown while there is no picture.
+    var title: String = ""
 
     var body: some View {
         Color.white.opacity(0.08)
             .overlay(
-                AsyncImage(url: url) { phase in
+                Text(title)
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(.white.opacity(0.6))
+                    .multilineTextAlignment(.center)
+                    .padding(10)
+            )
+            .overlay(
+                CachedAsyncImage(url: url) { phase in
                     if case .success(let img) = phase { img.resizable().scaledToFill() }
                 }
             )
@@ -2535,8 +2499,12 @@ struct CsHeroCard: View {
 
     private var game: CsGame? {
         let run = info.runningId.components(separatedBy: "_").first ?? ""
-        return info.games.first(where: { !run.isEmpty && $0.cusa == run })
-            ?? info.games.max(by: { $0.lastPlayed < $1.lastPlayed })
+        // only entries with a real name and a picture look right on the big card
+        let good = info.games.filter { !$0.name.isEmpty && !$0.name.hasPrefix("CUSA") && (!$0.art.isEmpty || !$0.image.isEmpty) }
+        return good.first(where: { !run.isEmpty && $0.cusa == run })
+            ?? good.filter { !$0.lastPlayed.isEmpty }.max(by: { $0.lastPlayed < $1.lastPlayed })
+            ?? good.first(where: { !$0.art.isEmpty })
+            ?? good.first
     }
 
     private var state: (String, Color) {
@@ -2574,7 +2542,8 @@ struct CsHeroCard: View {
                         Text("PS4").font(.subheadline.weight(.bold)).foregroundColor(.white)
                         HStack(spacing: 5) {
                             Circle().fill(state.1).frame(width: 7, height: 7)
-                            Text(state.0).font(.caption2).foregroundColor(.white.opacity(0.85))
+                            Text(gate.queuePosition > 0 ? state.0 + "  •  دورك رقم \(gate.queuePosition)" : state.0)
+                                .font(.caption2).foregroundColor(.white.opacity(0.85))
                         }
                     }
                     Spacer()

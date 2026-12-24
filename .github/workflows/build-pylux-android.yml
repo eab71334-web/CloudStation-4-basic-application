@@ -1877,6 +1877,7 @@ jobs:
 
           /** Two small buttons (Remote / Host) shown on top of the main screen. */
           object CloudStationOverlay {
+              private var homeShown = false
               private var autoStartDone = false
               private var turnShown = false
               private val main = Handler(Looper.getMainLooper())
@@ -1999,6 +2000,11 @@ jobs:
                               play()
                               return
                           }
+                      }
+                      // players land on the CloudStation home (Devices / Games); "Menu" there returns here
+                      if (!homeShown && activity.getSharedPreferences("cloudstation_host", Context.MODE_PRIVATE).getString("hostKey", "").isNullOrEmpty()) {
+                          homeShown = true
+                          activity.startActivity(Intent(activity, GamesActivity::class.java))
                       }
                       if (position > 0 && state == "available") {
                           if (!turnShown) {
@@ -3134,6 +3140,7 @@ jobs:
           import android.widget.FrameLayout
           import android.widget.ImageView
           import android.widget.LinearLayout
+          import android.widget.ScrollView
           import android.widget.TextView
           import android.widget.Toast
           import androidx.recyclerview.widget.GridLayoutManager
@@ -3209,28 +3216,47 @@ jobs:
               }
           }
 
-          /** The owner's PS4 games in a PS5-style launcher: the selected game's artwork fills the background. */
+          /** CloudStation home: "Devices" (the shared PS4 as one big card) and "Games" (cover grid with a pop-up Play). */
           class GamesActivity : Activity() {
+              companion object {
+                  private var tab = 0
+              }
+
               private val main = Handler(Looper.getMainLooper())
               private val games = ArrayList<JSONObject>()
+              private val shown = ArrayList<JSONObject>()
               private var running: JSONObject? = null
               private var ps4 = "unknown"
-              private var sel = 0
-              /** Phone held sideways: everything gets smaller so it all fits. */
+              private var state = ""
+              private var position = 0
+              private var query = ""
               private var compact = false
-              private lateinit var bg: ImageView
-              private lateinit var info: TextView
+              private lateinit var tabDevices: TextView
+              private lateinit var tabGames: TextView
+              private lateinit var devicesPage: ScrollView
+              private lateinit var gamesPage: LinearLayout
+              private lateinit var heroArt: ImageView
+              private lateinit var heroName: TextView
+              private lateinit var heroPlayed: TextView
+              private lateinit var heroState: TextView
+              private lateinit var heroButton: Button
               private lateinit var empty: TextView
-              private lateinit var gameName: TextView
-              private lateinit var gameId: TextView
-              private lateinit var note: TextView
-              private lateinit var detail: LinearLayout
-              private lateinit var list: RecyclerView
               private lateinit var adapter: Adapter
+              private lateinit var popup: FrameLayout
+
+              private val poll = object : Runnable {
+                  override fun run() {
+                      if (isDestroyed) return
+                      status("/api/status", "GET")
+                      main.postDelayed(this, 5000)
+                  }
+              }
 
               private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
               private fun cusa(id: String): String = id.substringBefore("_")
+
+              private fun nameOf(g: JSONObject): String = g.optString("name", "").ifEmpty { g.optString("titleId", "") }
 
               private fun coverOf(g: JSONObject): String {
                   val img = g.optString("image", "")
@@ -3244,180 +3270,333 @@ jobs:
                   return if (a.startsWith("http")) a else coverOf(g)
               }
 
-              private fun round(v: View, r: Int) {
+              private fun isRunning(g: JSONObject): Boolean {
+                  val run = running?.optString("titleId", "") ?: ""
+                  return run.isNotEmpty() && cusa(run) == cusa(g.optString("titleId", ""))
+              }
+
+              private fun box(color: Int, radius: Int): GradientDrawable {
+                  val d = GradientDrawable()
+                  d.cornerRadius = dp(radius).toFloat()
+                  d.setColor(color)
+                  return d
+              }
+
+              private fun clip(v: View, radius: Int) {
                   v.outlineProvider = object : ViewOutlineProvider() {
                       override fun getOutline(view: View, outline: android.graphics.Outline) {
-                          outline.setRoundRect(0, 0, view.width, view.height, dp(r).toFloat())
+                          outline.setRoundRect(0, 0, view.width, view.height, dp(radius).toFloat())
                       }
                   }
                   v.clipToOutline = true
               }
 
-              private fun pill(color: Int): GradientDrawable {
-                  val d = GradientDrawable()
-                  d.cornerRadius = dp(28).toFloat()
-                  d.setColor(color)
-                  return d
+              private fun text(size: Float, color: Int, bold: Boolean = false): TextView {
+                  val t = TextView(this)
+                  t.textSize = size
+                  t.setTextColor(color)
+                  if (bold) t.typeface = Typeface.DEFAULT_BOLD
+                  return t
               }
+
+              private fun button(label: String, bg: Int, fg: Int): Button {
+                  val b = Button(this)
+                  b.text = label
+                  b.isAllCaps = false
+                  b.setTextColor(fg)
+                  b.typeface = Typeface.DEFAULT_BOLD
+                  b.background = box(bg, 28)
+                  b.stateListAnimator = null
+                  return b
+              }
+
+              private fun full(height: Int = ViewGroup.LayoutParams.WRAP_CONTENT) = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, height)
+
+              private fun cover() = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
 
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
                   CsL.load(this)
                   compact = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+                  window.decorView.layoutDirection = if (CsL.ar) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
                   val frame = FrameLayout(this)
-                  frame.setBackgroundColor(Color.rgb(2, 9, 23))
-                  bg = ImageView(this)
-                  bg.scaleType = ImageView.ScaleType.CENTER_CROP
-                  frame.addView(bg, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-                  val scrim = View(this)
-                  scrim.background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0x99020917.toInt(), 0x55020917, 0xE6020917.toInt()))
-                  frame.addView(scrim, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-
+                  frame.background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xFF0B1028.toInt(), 0xFF151840.toInt(), 0xFF221A52.toInt()))
                   val root = LinearLayout(this)
                   root.orientation = LinearLayout.VERTICAL
-                  root.setPadding(dp(16), dp(if (compact) 8 else 40), dp(16), dp(if (compact) 8 else 20))
+                  root.setPadding(dp(14), dp(if (compact) 8 else 36), dp(14), 0)
 
+                  // top row: the two tabs and the way back to the app's own menu (settings, host mode)
                   val head = LinearLayout(this)
-                  head.orientation = LinearLayout.HORIZONTAL
                   head.gravity = Gravity.CENTER_VERTICAL
-                  val icon = ImageView(this)
-                  icon.setImageDrawable(GamepadsDrawable(Color.rgb(0, 160, 228)))
-                  head.addView(icon, LinearLayout.LayoutParams(dp(48), dp(32)))
-                  val titles = LinearLayout(this)
-                  titles.orientation = LinearLayout.VERTICAL
-                  val title = TextView(this)
-                  title.text = CsL.t("Games")
-                  title.textSize = 22f
-                  title.typeface = Typeface.DEFAULT_BOLD
-                  title.setTextColor(Color.WHITE)
-                  titles.addView(title)
-                  info = TextView(this)
-                  info.textSize = 12f
-                  info.setTextColor(Color.LTGRAY)
-                  titles.addView(info)
-                  val tlp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                  tlp.marginStart = dp(10)
-                  head.addView(titles, tlp)
-                  val close = Button(this)
-                  close.text = CsL.t("Close")
-                  close.isAllCaps = false
-                  close.setTextColor(Color.WHITE)
-                  close.background = pill(0x661C2638)
-                  close.setOnClickListener { finish() }
-                  head.addView(close, LinearLayout.LayoutParams(dp(84), dp(40)))
-                  root.addView(head, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-
-                  list = RecyclerView(this)
-                  list.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
-                  adapter = Adapter()
-                  list.adapter = adapter
-                  list.clipToPadding = false
-                  list.setPadding(dp(4), dp(if (compact) 4 else 18), dp(4), dp(if (compact) 0 else 4))
-                  root.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(if (compact) 80 else 150)))
-
-                  empty = TextView(this)
-                  empty.setTextColor(Color.LTGRAY)
-                  empty.textSize = 16f
-                  empty.gravity = Gravity.CENTER
-                  empty.text = CsL.t("Loading...")
-                  root.addView(empty, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-
-                  detail = LinearLayout(this)
-                  detail.orientation = LinearLayout.VERTICAL
-                  detail.visibility = View.GONE
-                  gameName = TextView(this)
-                  gameName.textSize = if (compact) 18f else 28f
-                  gameName.typeface = Typeface.DEFAULT_BOLD
-                  gameName.setTextColor(Color.WHITE)
-                  gameName.maxLines = if (compact) 1 else 2
-                  detail.addView(gameName)
-                  gameId = TextView(this)
-                  gameId.textSize = 14f
-                  gameId.setTextColor(Color.rgb(160, 190, 255))
-                  detail.addView(gameId)
-                  note = TextView(this)
-                  note.textSize = 13f
-                  note.setTextColor(Color.LTGRAY)
-                  val nlp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                  nlp.topMargin = dp(if (compact) 2 else 10)
-                  detail.addView(note, nlp)
-
-                  val play = Button(this)
-                  play.text = CsL.t("Play")
-                  play.textSize = 18f
-                  play.isAllCaps = false
-                  play.setTextColor(Color.rgb(20, 30, 60))
-                  play.typeface = Typeface.DEFAULT_BOLD
-                  play.background = pill(0xFFFFFFFF.toInt())
-                  play.setOnClickListener { playSelected() }
-                  // sideways: the three buttons share one row
-                  val buttons = LinearLayout(this)
-                  buttons.orientation = if (compact) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
-                  fun slot(height: Int, top: Int, weight: Float): LinearLayout.LayoutParams {
-                      val lp = if (compact) LinearLayout.LayoutParams(0, dp(40), weight) else LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(height))
-                      if (compact) lp.marginEnd = dp(8) else lp.topMargin = dp(top)
-                      return lp
+                  val tabs = LinearLayout(this)
+                  tabs.background = box(0x14FFFFFF, 24)
+                  tabs.setPadding(dp(3), dp(3), dp(3), dp(3))
+                  tabDevices = text(14f, Color.WHITE, true)
+                  tabGames = text(14f, Color.WHITE, true)
+                  for ((i, t) in listOf(tabDevices, tabGames).withIndex()) {
+                      t.text = CsL.t(if (i == 0) "Devices" else "Games")
+                      t.gravity = Gravity.CENTER
+                      t.setPadding(dp(18), 0, dp(18), 0)
+                      t.setOnClickListener { show(i) }
+                      tabs.addView(t, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38)))
                   }
-                  buttons.addView(play, slot(56, 16, 1.4f))
+                  head.addView(tabs)
+                  head.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+                  val menu = button(CsL.t("Menu"), 0x1FFFFFFF, Color.WHITE)
+                  menu.setOnClickListener { finish() }
+                  head.addView(menu, LinearLayout.LayoutParams(dp(92), dp(40)))
+                  root.addView(head, full())
 
-                  val two = Button(this)
-                  two.text = CsL.t("Two players")
-                  two.isAllCaps = false
-                  two.setTextColor(Color.WHITE)
-                  two.background = pill(0x66FFFFFF)
-                  two.setOnClickListener {
-                      CloudStationRemote.twoPlayer(this, null) { m -> Toast.makeText(this, CsL.t(m), Toast.LENGTH_LONG).show() }
-                  }
-                  buttons.addView(two, slot(48, 10, 1f))
+                  val pages = FrameLayout(this)
+                  root.addView(pages, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+                  pages.addView(buildDevices(), cover())
+                  pages.addView(buildGames(), cover())
+                  frame.addView(root, cover())
 
-                  val acc = Button(this)
-                  acc.text = CsL.t("Switch account")
-                  acc.isAllCaps = false
-                  acc.setTextColor(Color.LTGRAY)
-                  acc.setBackgroundColor(Color.TRANSPARENT)
-                  acc.setOnClickListener { startActivity(Intent(this, ProfilePickerActivity::class.java)) }
-                  buttons.addView(acc, slot(44, 0, 1f))
-                  detail.addView(buttons, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-                  root.addView(detail, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-
-                  frame.addView(root, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+                  popup = FrameLayout(this)
+                  popup.setBackgroundColor(0xB3000000.toInt())
+                  popup.visibility = View.GONE
+                  popup.setOnClickListener { popup.visibility = View.GONE }
+                  frame.addView(popup, cover())
                   setContentView(frame)
+                  show(tab)
                   load()
               }
 
-              private fun playSelected() {
+              override fun onResume() {
+                  super.onResume()
+                  main.removeCallbacks(poll)
+                  main.post(poll)
+              }
+
+              override fun onPause() {
+                  main.removeCallbacks(poll)
+                  super.onPause()
+              }
+
+              override fun onBackPressed() {
+                  if (popup.visibility == View.VISIBLE) popup.visibility = View.GONE else super.onBackPressed()
+              }
+
+              private fun show(i: Int) {
+                  tab = i
+                  devicesPage.visibility = if (i == 0) View.VISIBLE else View.GONE
+                  gamesPage.visibility = if (i == 1) View.VISIBLE else View.GONE
+                  tabDevices.background = box(if (i == 0) 0xFF009FE3.toInt() else 0, 20)
+                  tabGames.background = box(if (i == 1) 0xFF009FE3.toInt() else 0, 20)
+              }
+
+              private fun buildDevices(): View {
+                  devicesPage = ScrollView(this)
+                  val column = LinearLayout(this)
+                  column.orientation = LinearLayout.VERTICAL
+                  column.setPadding(0, dp(10), 0, dp(20))
+
+                  val hero = FrameLayout(this)
+                  hero.background = box(Color.BLACK, 24)
+                  clip(hero, 24)
+                  heroArt = ImageView(this)
+                  heroArt.scaleType = ImageView.ScaleType.CENTER_CROP
+                  hero.addView(heroArt, cover())
+                  val scrim = View(this)
+                  scrim.background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0x73000000, 0x00000000, 0xC0000000.toInt()))
+                  hero.addView(scrim, cover())
+
+                  val titles = LinearLayout(this)
+                  titles.orientation = LinearLayout.VERTICAL
+                  titles.setPadding(dp(16), dp(14), dp(16), 0)
+                  heroName = text(if (compact) 20f else 26f, Color.WHITE, true)
+                  heroName.maxLines = 1
+                  heroName.text = "CloudStation-4"
+                  titles.addView(heroName)
+                  heroPlayed = text(12f, Color.LTGRAY)
+                  titles.addView(heroPlayed)
+                  hero.addView(titles, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP))
+
+                  val bar = LinearLayout(this)
+                  bar.gravity = Gravity.CENTER_VERTICAL
+                  bar.background = box(0xCC1B1F2A.toInt(), 18)
+                  bar.setPadding(dp(14), dp(10), dp(10), dp(10))
+                  val console = LinearLayout(this)
+                  console.orientation = LinearLayout.VERTICAL
+                  console.addView(text(15f, Color.WHITE, true).apply { text = "PS4" })
+                  heroState = text(12f, Color.LTGRAY)
+                  console.addView(heroState)
+                  bar.addView(console, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                  heroButton = button(CsL.t("Enter"), Color.WHITE, Color.BLACK)
+                  heroButton.visibility = View.GONE
+                  heroButton.setOnClickListener {
+                      if (state == "busy") status(if (position > 0) "/api/queue/leave" else "/api/queue/join", "POST") else connect(null)
+                  }
+                  bar.addView(heroButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(42)))
+                  val blp = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM)
+                  blp.setMargins(dp(12), 0, dp(12), dp(12))
+                  hero.addView(bar, blp)
+                  column.addView(hero, full(dp(if (compact) 180 else 270)))
+
+                  val account = button(CsL.t("Switch account"), 0x1FFFFFFF, Color.WHITE)
+                  account.setOnClickListener { startActivity(Intent(this, ProfilePickerActivity::class.java)) }
+                  val alp = full(dp(44))
+                  alp.topMargin = dp(12)
+                  column.addView(account, alp)
+                  devicesPage.addView(column)
+                  return devicesPage
+              }
+
+              private fun buildGames(): View {
+                  gamesPage = LinearLayout(this)
+                  gamesPage.orientation = LinearLayout.VERTICAL
+                  val search = android.widget.EditText(this)
+                  search.hint = CsL.t("Search games")
+                  search.setHintTextColor(Color.GRAY)
+                  search.setTextColor(Color.WHITE)
+                  search.textSize = 15f
+                  search.isSingleLine = true
+                  search.background = box(0x1AFFFFFF, 22)
+                  search.setPadding(dp(16), 0, dp(16), 0)
+                  search.addTextChangedListener(object : android.text.TextWatcher {
+                      override fun beforeTextChanged(t: CharSequence?, a: Int, b: Int, c: Int) {}
+                      override fun onTextChanged(t: CharSequence?, a: Int, b: Int, c: Int) {}
+                      override fun afterTextChanged(t: android.text.Editable?) {
+                          query = t?.toString()?.trim() ?: ""
+                          filter()
+                      }
+                  })
+                  val slp = full(dp(42))
+                  slp.topMargin = dp(10)
+                  gamesPage.addView(search, slp)
+                  empty = text(16f, Color.LTGRAY)
+                  empty.gravity = Gravity.CENTER
+                  empty.text = CsL.t("Loading...")
+                  gamesPage.addView(empty, full(dp(120)))
+                  val list = RecyclerView(this)
+                  val span = maxOf(2, resources.configuration.screenWidthDp / 170)
+                  list.layoutManager = GridLayoutManager(this, span)
+                  adapter = Adapter((resources.displayMetrics.widthPixels - dp(28)) / span - dp(12))
+                  list.adapter = adapter
+                  list.clipToPadding = false
+                  list.setPadding(0, dp(8), 0, dp(30))
+                  gamesPage.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+                  return gamesPage
+              }
+
+              private fun filter() {
+                  shown.clear()
+                  shown.addAll(if (query.isEmpty()) games else games.filter { nameOf(it).contains(query, true) || it.optString("titleId", "").contains(query, true) })
+                  adapter.notifyDataSetChanged()
+                  empty.visibility = if (games.isEmpty()) View.VISIBLE else View.GONE
+              }
+
+              private fun paintHero() {
+                  // only entries with a real name and a picture look right on the big card
+                  val good = games.filter {
+                      val n = it.optString("name", "")
+                      n.isNotEmpty() && !n.startsWith("CUSA") && (it.optString("image", "").isNotEmpty() || it.optString("art", "").isNotEmpty())
+                  }
+                  val g = good.firstOrNull { isRunning(it) }
+                      ?: good.filter { it.optString("lastPlayed", "").isNotEmpty() }.maxByOrNull { it.optString("lastPlayed", "") }
+                      ?: good.firstOrNull { it.optString("art", "").isNotEmpty() }
+                      ?: good.firstOrNull()
+                      ?: return
+                  heroName.text = nameOf(g)
+                  val played = g.optString("lastPlayed", "")
+                  heroPlayed.text = if (played.length >= 10) CsL.t("Last played ") + played.substring(0, 10) else ""
+                  heroArt.load(artOf(g)) { crossfade(true) }
+              }
+
+              private fun paintState() {
+                  val word: String
+                  val color: Int
+                  when (state) {
+                      "available" -> { word = "PS4 is on"; color = 0xFF3DDC84.toInt() }
+                      "busy" -> { word = "PS4 is busy"; color = 0xFFFFA726.toInt() }
+                      "offline" -> { word = "PS4 not reachable"; color = 0xFF9E9E9E.toInt() }
+                      else -> { word = "PS4 status unknown"; color = 0xFF9E9E9E.toInt() }
+                  }
+                  heroState.setTextColor(color)
+                  heroState.text = "● " + CsL.t(word) + (if (position > 0) "  •  دورك رقم " + position else "")
+                  heroButton.visibility = if (state == "available" || state == "busy") View.VISIBLE else View.GONE
+                  heroButton.text = CsL.t(if (state != "busy") "Enter" else if (position > 0) "Leave the queue" else "Join the queue")
+              }
+
+              private fun status(path: String, method: String) {
+                  val app = applicationContext
+                  Thread {
+                      val r = CloudStationGate.request(app, path, method, if (method == "POST") JSONObject() else null, true)
+                      if (r != null && r.first == 200) main.post {
+                          if (isDestroyed) return@post
+                          state = r.second.optString("state", state)
+                          position = if (r.second.optBoolean("queued", false)) r.second.optInt("position", 0) else 0
+                          paintState()
+                      }
+                  }.start()
+              }
+
+              private fun connect(launch: String?) {
                   if (CloudStationRemote.active) {
                       Toast.makeText(this, CsL.t("Already connected"), Toast.LENGTH_SHORT).show()
                       return
                   }
-                  val id = cusa(games.getOrNull(sel)?.optString("titleId", "") ?: "")
-                  val runId = cusa(running?.optString("titleId", "") ?: "")
-                  // start the chosen game on the PS4, unless it is the one already open
-                  if (id.isNotEmpty() && id != runId) CloudStationRemote.pendingLaunch = id
+                  CloudStationRemote.pendingLaunch = launch
                   finish()
                   CloudStationRemote.startRemote(this) { m -> Toast.makeText(applicationContext, CsL.t(m), Toast.LENGTH_LONG).show() }
               }
 
-              private fun select(i: Int) {
-                  if (i < 0 || i >= games.size) return
-                  sel = i
-                  adapter.notifyDataSetChanged()
-                  list.smoothScrollToPosition(i)
-                  val g = games[i]
-                  gameName.text = g.optString("name", "")
-                  gameId.text = cusa(g.optString("titleId", ""))
-                  val runId = running?.optString("titleId", "") ?: ""
+              private fun openGame(g: JSONObject) {
+                  popup.removeAllViews()
+                  val card = LinearLayout(this)
+                  card.orientation = if (compact) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+                  card.background = box(0xFF141729.toInt(), 24)
+                  card.isClickable = true
+                  clip(card, 24)
+                  val art = ImageView(this)
+                  art.scaleType = ImageView.ScaleType.CENTER_CROP
+                  art.load(artOf(g)) { crossfade(true) }
+                  card.addView(art, if (compact) LinearLayout.LayoutParams(dp(240), dp(230)) else full(dp(240)))
+
+                  val info = LinearLayout(this)
+                  info.orientation = LinearLayout.VERTICAL
+                  info.setPadding(dp(16), dp(if (compact) 12 else 16), dp(16), dp(if (compact) 12 else 16))
+                  val name = text(if (compact) 18f else 22f, Color.WHITE, true)
+                  name.text = nameOf(g)
+                  name.maxLines = 2
+                  info.addView(name)
+                  val id = cusa(g.optString("titleId", ""))
+                  info.addView(text(12f, 0xFF8FB4FF.toInt()).apply { text = "PS4  •  " + id })
                   val runName = running?.optString("name", "") ?: ""
-                  val same = runId.isNotEmpty() && cusa(runId) == cusa(g.optString("titleId", ""))
+                  val note = text(12f, Color.LTGRAY)
                   note.text = when {
-                      same -> "This game is open on the PS4 now. You will join it."
-                      runName.isNotEmpty() -> "Another game is open now: " + runName + ". You will join it; pick this one from the PS4 home."
-                      else -> "Press Play to open this game on the PS4."
+                      isRunning(g) -> CsL.t("This game is open on the PS4 now. You will join it.")
+                      runName.isNotEmpty() -> CsL.t("Another game is open now: ") + runName
+                      else -> CsL.t("Press Play to open this game on the PS4.")
                   }
-                  bg.load(artOf(g)) {
-                      crossfade(true)
-                      error(R.drawable.pylux_logo)
+                  info.addView(note)
+                  val row = LinearLayout(this)
+                  val play = button(CsL.t("Play"), Color.WHITE, Color.BLACK)
+                  play.setOnClickListener {
+                      popup.visibility = View.GONE
+                      // start the chosen game on the PS4, unless it is the one already open
+                      connect(if (isRunning(g) || id.isEmpty()) null else id)
                   }
+                  row.addView(play, LinearLayout.LayoutParams(0, dp(46), 1f))
+                  val two = button(CsL.t("Two players"), 0x33FFFFFF, Color.WHITE)
+                  two.setOnClickListener {
+                      popup.visibility = View.GONE
+                      CloudStationRemote.twoPlayer(this, null) { m -> Toast.makeText(this, CsL.t(m), Toast.LENGTH_LONG).show() }
+                  }
+                  val tlp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(46))
+                  tlp.marginStart = dp(8)
+                  row.addView(two, tlp)
+                  val rlp = full()
+                  rlp.topMargin = dp(12)
+                  info.addView(row, rlp)
+                  card.addView(info, if (compact) LinearLayout.LayoutParams(dp(320), ViewGroup.LayoutParams.WRAP_CONTENT) else full())
+
+                  val width = if (compact) ViewGroup.LayoutParams.WRAP_CONTENT else ViewGroup.LayoutParams.MATCH_PARENT
+                  val clp = FrameLayout.LayoutParams(width, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER)
+                  clp.setMargins(dp(24), dp(12), dp(24), dp(12))
+                  popup.addView(card, clp)
+                  popup.visibility = View.VISIBLE
               }
 
               private fun load() {
@@ -3436,55 +3615,47 @@ jobs:
                           if (arr != null) for (i in 0 until arr.length()) games.add(arr.getJSONObject(i))
                           running = j.optJSONObject("running")
                           ps4 = j.optString("ps4", "unknown")
-                          val state = when (ps4) {
-                              "ready" -> "PS4 is on"
-                              "standby" -> "PS4 is in rest mode"
-                              "offline" -> "PS4 not reachable"
-                              else -> "PS4 status unknown"
-                          }
-                          val now = running?.optString("name", "") ?: ""
-                          info.text = if (now.isNotEmpty()) state + "  •  Playing: " + now else state
-                          empty.visibility = if (games.isEmpty()) View.VISIBLE else View.GONE
-                          detail.visibility = if (games.isEmpty()) View.GONE else View.VISIBLE
-                          empty.text = if (ps4 == "offline") "The PS4 host is offline right now" else "No games yet.\nThe owner has to link a PSN account on the host phone."
-                          adapter.notifyDataSetChanged()
-                          if (games.isNotEmpty()) select(0)
+                          empty.text = CsL.t(if (ps4 == "offline") "The PS4 host is offline right now" else "No games yet.\nThe owner has to link a PSN account on the host phone.")
+                          filter()
+                          paintHero()
                       }
                   }.start()
               }
 
-              private inner class Holder(val slot: FrameLayout, val cover: ImageView) : RecyclerView.ViewHolder(slot)
+              private inner class Holder(val item: LinearLayout, val art: ImageView, val letters: TextView, val name: TextView) : RecyclerView.ViewHolder(item)
 
-              private inner class Adapter : RecyclerView.Adapter<Holder>() {
+              private inner class Adapter(private val side: Int) : RecyclerView.Adapter<Holder>() {
                   override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
-                      val slot = FrameLayout(this@GamesActivity)
-                      slot.layoutParams = RecyclerView.LayoutParams(dp(if (compact) 72 else 128), dp(if (compact) 72 else 128))
-                      val cover = ImageView(this@GamesActivity)
-                      cover.scaleType = ImageView.ScaleType.CENTER_CROP
-                      round(cover, 20)
-                      slot.addView(cover, FrameLayout.LayoutParams(dp(if (compact) 52 else 92), dp(if (compact) 52 else 92), Gravity.CENTER))
-                      return Holder(slot, cover)
+                      val item = LinearLayout(this@GamesActivity)
+                      item.orientation = LinearLayout.VERTICAL
+                      item.layoutParams = RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                      item.setPadding(dp(6), dp(6), dp(6), dp(8))
+                      val square = FrameLayout(this@GamesActivity)
+                      square.background = box(0x14FFFFFF, 16)
+                      clip(square, 16)
+                      val letters = text(12f, Color.GRAY, true)
+                      letters.gravity = Gravity.CENTER
+                      letters.setPadding(dp(8), dp(8), dp(8), dp(8))
+                      square.addView(letters, cover())
+                      val art = ImageView(this@GamesActivity)
+                      art.scaleType = ImageView.ScaleType.CENTER_CROP
+                      square.addView(art, cover())
+                      item.addView(square, full(side))
+                      val name = text(13f, Color.WHITE, true)
+                      name.maxLines = 1
+                      name.ellipsize = android.text.TextUtils.TruncateAt.END
+                      item.addView(name)
+                      return Holder(item, art, letters, name)
                   }
 
-                  override fun getItemCount(): Int = games.size
+                  override fun getItemCount(): Int = shown.size
 
                   override fun onBindViewHolder(h: Holder, position: Int) {
-                      val g = games[position]
-                      val on = position == sel
-                      val size = dp(if (compact) (if (on) 68 else 52) else (if (on) 122 else 92))
-                      val lp = FrameLayout.LayoutParams(size, size, Gravity.CENTER)
-                      h.cover.layoutParams = lp
-                      val ring = GradientDrawable()
-                      ring.cornerRadius = dp(20).toFloat()
-                      ring.setColor(0xFF16243D.toInt())
-                      if (on) ring.setStroke(dp(3), Color.WHITE)
-                      h.cover.background = ring
-                      h.cover.setPadding(if (on) dp(3) else 0, if (on) dp(3) else 0, if (on) dp(3) else 0, if (on) dp(3) else 0)
-                      h.cover.load(coverOf(g)) {
-                          placeholder(R.drawable.pylux_logo)
-                          error(R.drawable.pylux_logo)
-                      }
-                      h.slot.setOnClickListener { select(h.adapterPosition) }
+                      val g = shown[position]
+                      h.name.text = nameOf(g)
+                      h.letters.text = nameOf(g)
+                      h.art.load(coverOf(g))
+                      h.item.setOnClickListener { openGame(g) }
                   }
               }
           }
@@ -3588,6 +3759,13 @@ jobs:
                   "Could not open the game on the PS4" to "تعذّر فتح اللعبة على الـPS4",
                   "Direct connection" to "اتصال مباشر",
                   "Direct connection (faster; players see this phone's internet address)" to "اتصال مباشر (أسرع، ويرى اللاعب عنوان الإنترنت لهذا الهاتف)",
+                  "Devices" to "الأجهزة",
+                  "Menu" to "القائمة",
+                  "Search games" to "ابحث عن لعبة",
+                  "PS4 is on" to "الـPS4 يعمل",
+                  "PS4 is busy" to "الـPS4 مشغول",
+                  "Join the queue" to "انتظر دوري",
+                  "Leave the queue" to "خروج من الدور",
                   "Play" to "العب",
                   "Back" to "رجوع",
                   "No games found in the PS4 folders" to "لم نجد ألعاباً في مجلدات الـPS4",

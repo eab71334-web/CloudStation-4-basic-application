@@ -21,7 +21,6 @@ struct ContentView: View {
             VStack(spacing: 0) {
                 // Custom toolbar matching Android's AppBarLayout with island icons
                 toolbarView
-                sectionPicker
 
                 TabView(selection: $selectedTab) {
                     VStack(spacing: 0) {
@@ -109,18 +108,10 @@ struct ContentView: View {
         // Overlay layout: title is absolutely centered over the full bar width,
         // independent of the left/right island sizes.
         ZStack {
-            // Centered title with subtle glow
-            Image("PyluxLogo")
-                .resizable()
-                .renderingMode(.original)
-                .aspectRatio(contentMode: .fit)
-                .frame(height: 46)
-                .frame(maxWidth: .infinity)
-                .shadow(color: pyluxBlueGlow, radius: 8, x: 0, y: 0)
-
             // Left and right islands pinned to edges
             HStack(spacing: 0) {
-                Spacer()
+                sectionPicker
+                Spacer(minLength: 8)
 
                 // Right island: Action icons with blue accent
                 HStack(spacing: 0) {
@@ -169,7 +160,6 @@ struct ContentView: View {
         }
         .padding(3)
         .background(Capsule().fill(Color.white.opacity(0.08)))
-        .padding(.bottom, 4)
         .environment(\.layoutDirection, csLang == "ar" ? .rightToLeft : .leftToRight)
     }
 
@@ -180,8 +170,8 @@ struct ContentView: View {
             Label(title, systemImage: icon)
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundColor(selectedTab == tab ? .white : .white.opacity(0.55))
-                .padding(.horizontal, 18)
-                .frame(height: 30)
+                .padding(.horizontal, 12)
+                .frame(height: 36)
                 .background(Capsule().fill(selectedTab == tab ? pyluxBlue : Color.clear))
         }
     }
