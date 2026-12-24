@@ -155,17 +155,6 @@ struct RemotePlayView: View {
                 Text(csT("Discovering consoles..."))
                     .font(.subheadline)
                     .foregroundColor(.secondary)
-            } else {
-                Image(systemName: hostStore.discoveryActive ? "wifi" : "wifi.slash")
-                    .font(.system(size: 48))
-                    .foregroundColor(.secondary.opacity(0.5))
-                Text(hostStore.discoveryActive
-                     ? "No consoles added or discovered."
-                     : "No consoles added yet.\nEnable Discovery to automatically find consoles on your local network.")
-                    .font(.subheadline)
-                    .foregroundColor(.secondary)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 300)
             }
         }
     }
