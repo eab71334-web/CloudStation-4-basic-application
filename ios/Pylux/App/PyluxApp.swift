@@ -1605,6 +1605,8 @@ final class HostModeModel: ObservableObject {
                 try? await Task.sleep(nanoseconds: 5_000_000_000)
                 guard let self = self, !Task.isCancelled else { continue }
                 beats += 1
+                // players' requests (open a game, second pad): fetched as long as hosting runs, not only while the screen is open
+                Task { await self.runCommands(hostKey: hostKey, ip: ps4Host) }
                 var st = "offline"
                 var game = ""
                 if let found = HostStore.current?.discoveredHosts.first(where: { $0.hostAddr == ps4Host }) {
@@ -2118,7 +2120,6 @@ struct HostModeView: View {
                         scanMessage = await model.runScan(hostKey: hostKey, ip: ps4Ip, port: Int(ftpPort) ?? 2121)
                         scanBusy = false
                     }
-                    await model.runCommands(hostKey: hostKey, ip: ps4Ip)
                     if await model.findJob(hostKey: hostKey) {
                         HostStore.current?.setDiscoveryActive(true)
                         var found = ""
@@ -2335,6 +2336,7 @@ struct GamesView: View {
             }
             if let g = picked { popup(g) }
         }
+        .background(CsGamesBackdrop(art: info.games.first(where: { isRunning($0) })?.backdrop))
         .environment(\.layoutDirection, rtl)
         .task { await load() }
     }
@@ -2478,6 +2480,39 @@ struct GamesView: View {
     }
 }
 
+/// Behind the games list: the open game's art, blurred; otherwise soft lights and the four pad symbols.
+struct CsGamesBackdrop: View {
+    var art: URL?
+
+    private func symbol(_ name: String, _ color: Color, _ size: CGFloat, _ x: CGFloat, _ y: CGFloat) -> some View {
+        Image(systemName: name)
+            .font(.system(size: size, weight: .light))
+            .foregroundColor(color.opacity(0.16))
+            .offset(x: x, y: y)
+    }
+
+    var body: some View {
+        ZStack {
+            LinearGradient(colors: [Color(red: 0.03, green: 0.07, blue: 0.2), Color(red: 0.16, green: 0.08, blue: 0.3), Color(red: 0.02, green: 0.03, blue: 0.09)],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+            if let art = art {
+                Color.clear
+                    .overlay(CsGameImage(url: art).blur(radius: 24))
+                    .clipped()
+                Color.black.opacity(0.55)
+            } else {
+                Circle().fill(Color(red: 0.0, green: 0.55, blue: 0.95).opacity(0.28)).frame(width: 300).blur(radius: 90).offset(x: -130, y: -230)
+                Circle().fill(Color(red: 0.75, green: 0.2, blue: 0.8).opacity(0.22)).frame(width: 320).blur(radius: 100).offset(x: 140, y: 240)
+                symbol("triangle", .green, 120, -120, -170)
+                symbol("circle", .red, 130, 130, -40)
+                symbol("xmark", .blue, 110, -110, 160)
+                symbol("square", .pink, 110, 110, 300)
+            }
+        }
+        .allowsHitTesting(false)
+    }
+}
+
 /// Game artwork that fills whatever frame it is given.
 struct CsGameImage: View {
     let url: URL?
@@ -2510,14 +2545,12 @@ struct CsHeroCard: View {
     @Environment(\.verticalSizeClass) private var vSize
     private var compact: Bool { vSize == .compact }
 
+    /// Only the game that is really open on the console; no picture is made up when there is none.
     private var game: CsGame? {
+        guard !info.runningId.isEmpty else { return nil }
         let run = info.runningId.components(separatedBy: "_").first ?? ""
-        // only entries with a real name and a picture look right on the big card
-        let good = info.games.filter { !$0.name.isEmpty && !$0.name.hasPrefix("CUSA") && (!$0.art.isEmpty || !$0.image.isEmpty) }
-        return good.first(where: { !run.isEmpty && $0.cusa == run })
-            ?? good.filter { !$0.lastPlayed.isEmpty }.max(by: { $0.lastPlayed < $1.lastPlayed })
-            ?? good.first(where: { !$0.art.isEmpty })
-            ?? good.first
+        return info.games.first(where: { $0.cusa == run })
+            ?? CsGame(titleId: info.runningId, name: info.runningName, image: "", lastPlayed: "")
     }
 
     private var state: (String, Color) {
@@ -2543,8 +2576,8 @@ struct CsHeroCard: View {
                     .font(.system(size: compact ? 20 : 26, weight: .bold))
                     .foregroundColor(.white)
                     .lineLimit(1)
-                if let g = game, g.lastPlayed.count >= 10 {
-                    Text(csT("Last played") + ": " + String(g.lastPlayed.prefix(10)))
+                if game == nil && !gate.hostState.isEmpty {
+                    Text(csT("No game is open now"))
                         .font(.caption)
                         .foregroundColor(.white.opacity(0.75))
                 }
@@ -2592,7 +2625,10 @@ struct CsHeroCard: View {
         .padding(.vertical, 6)
         .environment(\.layoutDirection, csArabic ? .rightToLeft : .leftToRight)
         .task {
-            if let i = await gate.fetchGames() { info = i }
+            while !Task.isCancelled {
+                if let i = await gate.fetchGames() { info = i }
+                try? await Task.sleep(nanoseconds: 10_000_000_000)
+            }
         }
     }
 }
@@ -3219,6 +3255,7 @@ private let csAr: [String: String] = [
 ]
 
 private let csAr2: [String: String] = [
+    "No game is open now": "لا توجد لعبة مفتوحة الآن",
     "Ready": "جاهز", "Standby": "وضع الراحة",
     "Screen orientation": "اتجاه الشاشة", "Portrait": "طولي", "Landscape": "عرضي", "Games always play in landscape": "اللعب يكون دائماً بالعرض",
     "Open CloudStation on the PS4 automatically": "فتح CloudStation على الـPS4 تلقائياً", "When a controller connects during play": "عند توصيل يد أثناء اللعب", "Error": "خطأ",

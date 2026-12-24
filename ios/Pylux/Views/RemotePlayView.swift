@@ -187,14 +187,14 @@ struct RemotePlayView: View {
         }
     }
 
-    /// The game shown behind a console card: the one open on it, else the last one played.
+    /// The game shown behind a console card: only the one that is open on it.
     private func cardGame(_ host: DisplayHost) -> CsGame? {
         if case .discovered(let dh) = host, let id = dh.discoveredHost.runningAppTitleId, !id.isEmpty {
             let cusa = id.components(separatedBy: "_").first ?? id
             return games.games.first(where: { $0.cusa == cusa })
                 ?? CsGame(titleId: id, name: dh.discoveredHost.runningAppName ?? "", image: "", lastPlayed: "")
         }
-        return games.games.filter { !$0.lastPlayed.isEmpty }.max(by: { $0.lastPlayed < $1.lastPlayed })
+        return nil
     }
 
     // MARK: - Host triggered (matches Android's hostTriggered + handlePsnHostTriggered)

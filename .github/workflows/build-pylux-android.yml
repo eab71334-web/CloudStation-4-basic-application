@@ -1772,6 +1772,46 @@ jobs:
                   lastSeenMs = System.currentTimeMillis()
                   uploadConsole(ctx.applicationContext, hostKey)
                   watchGame(ctx.applicationContext, hostKey, ps4Ip)
+                  watchCommands(h, hostKey, ps4Ip)
+              }
+
+              /** Players' requests (open a game, second pad): fetched as long as hosting runs, not only on the Host screen. */
+              private fun watchCommands(mine: RelayHost, hostKey: String, ps4Ip: String) {
+                  Thread {
+                      while (running && host === mine) {
+                              try {
+                                  val c = java.net.URL(CloudStationGate.SERVER + "/host/commands").openConnection() as java.net.HttpURLConnection
+                                  c.connectTimeout = 30000
+                                  c.readTimeout = 30000
+                                  c.setRequestProperty("x-host-key", hostKey)
+                                  if (c.responseCode == 200) {
+                                      val arr = org.json.JSONObject(c.inputStream.bufferedReader().readText()).optJSONArray("commands")
+                                      if (arr != null && arr.length() > 0 && ps4Ip.isNotEmpty()) {
+                                          val cmds = ArrayList<String>()
+                                          for (k in 0 until arr.length()) cmds.add(arr.optString(k))
+                                          if (cmds.contains("openApp")) csAgentGet(ps4Ip, "/launch/BREW00791")
+                                          for (cmd in cmds) {
+                                              val game = cmd.removePrefix("launch:")
+                                              if (game != cmd && Regex("[A-Z]{4}[0-9]{5}").matches(game)) {
+                                                  // the PS4 may still be waking from rest mode: try a few times
+                                                  for (attempt in 1..5) {
+                                                      if (csAgentGet(ps4Ip, "/launch/" + game) != null) break
+                                                      Thread.sleep(5000)
+                                                  }
+                                              }
+                                          }
+                                          if (cmds.contains("pad2")) {
+                                              Thread.sleep(3000)
+                                              csAgentGet(ps4Ip, "/event/pad2")
+                                          }
+                                      }
+                                  }
+                                  c.disconnect()
+                              } catch (e: Exception) {
+                              }
+                          try { Thread.sleep(4000) } catch (e: InterruptedException) { return@Thread }
+                      }
+                  }.start()
               }
 
               @Volatile private var gameName = ""
@@ -2648,41 +2688,6 @@ jobs:
                                   }
                               }.start()
                           }
-                          if (key.isNotEmpty()) {
-                              val ps4Ip = ipInput.text.toString().trim()
-                              Thread {
-                                  try {
-                                      val c = java.net.URL(CloudStationGate.SERVER + "/host/commands").openConnection() as java.net.HttpURLConnection
-                                      c.connectTimeout = 30000
-                                      c.readTimeout = 30000
-                                      c.setRequestProperty("x-host-key", key)
-                                      if (c.responseCode == 200) {
-                                          val arr = org.json.JSONObject(c.inputStream.bufferedReader().readText()).optJSONArray("commands")
-                                          if (arr != null && arr.length() > 0 && ps4Ip.isNotEmpty()) {
-                                              val cmds = ArrayList<String>()
-                                              for (k in 0 until arr.length()) cmds.add(arr.optString(k))
-                                              if (cmds.contains("openApp")) csAgentGet(ps4Ip, "/launch/BREW00791")
-                                              for (cmd in cmds) {
-                                                  val game = cmd.removePrefix("launch:")
-                                                  if (game != cmd && Regex("[A-Z]{4}[0-9]{5}").matches(game)) {
-                                                      // the PS4 may still be waking from rest mode: try a few times
-                                                      for (attempt in 1..5) {
-                                                          if (csAgentGet(ps4Ip, "/launch/" + game) != null) break
-                                                          Thread.sleep(5000)
-                                                      }
-                                                  }
-                                              }
-                                              if (cmds.contains("pad2")) {
-                                                  Thread.sleep(3000)
-                                                  csAgentGet(ps4Ip, "/event/pad2")
-                                              }
-                                          }
-                                      }
-                                      c.disconnect()
-                                  } catch (e: Exception) {
-                                  }
-                              }.start()
-                          }
                           jobHandler.postDelayed(this, 5000)
                       }
                   }
@@ -3305,12 +3310,17 @@ jobs:
               private lateinit var empty: TextView
               private lateinit var adapter: Adapter
               private lateinit var popup: FrameLayout
+              private lateinit var backdrop: ImageView
+              private var lastGames = ""
+              private var ticks = 0
               private lateinit var heroBar: LinearLayout
 
               private val poll = object : Runnable {
                   override fun run() {
                       if (isDestroyed) return
                       status("/api/status", "GET")
+                      // the open game changes while this screen is shown
+                      if (++ticks % 2 == 0) load()
                       main.postDelayed(this, 5000)
                   }
               }
@@ -3386,6 +3396,10 @@ jobs:
                   window.decorView.layoutDirection = if (CsL.ar) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
                   val frame = FrameLayout(this)
                   frame.background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xFF0B1028.toInt(), 0xFF151840.toInt(), 0xFF221A52.toInt()))
+                  backdrop = ImageView(this)
+                  backdrop.scaleType = ImageView.ScaleType.CENTER_CROP
+                  backdrop.setColorFilter(0x99000000.toInt(), android.graphics.PorterDuff.Mode.SRC_ATOP)
+                  frame.addView(backdrop, cover())
                   val root = LinearLayout(this)
                   root.orientation = LinearLayout.VERTICAL
                   root.setPadding(dp(14), dp(if (compact) 8 else 36), dp(14), 0)
@@ -3556,24 +3570,27 @@ jobs:
               }
 
               private fun paintHero() {
-                  // only entries with a real name and a picture look right on the big card
-                  val good = games.filter {
-                      val n = it.optString("name", "")
-                      n.isNotEmpty() && !n.startsWith("CUSA") && (it.optString("image", "").isNotEmpty() || it.optString("art", "").isNotEmpty())
+                  // only the game that is really open; no picture is made up when there is none
+                  val id = running?.optString("titleId", "") ?: ""
+                  if (id.isEmpty()) {
+                      heroName.text = "CloudStation-4"
+                      heroPlayed.text = CsL.t("No game is open now")
+                      heroArt.setImageDrawable(null)
+                      backdrop.setImageDrawable(null)
+                      heroBar.postInvalidate()
+                      return
                   }
-                  val g = good.firstOrNull { isRunning(it) }
-                      ?: good.filter { it.optString("lastPlayed", "").isNotEmpty() }.maxByOrNull { it.optString("lastPlayed", "") }
-                      ?: good.firstOrNull { it.optString("art", "").isNotEmpty() }
-                      ?: good.firstOrNull()
-                      ?: return
+                  val g = games.firstOrNull { isRunning(it) }
+                      ?: JSONObject().put("titleId", id).put("name", running?.optString("name", "") ?: "")
                   heroName.text = nameOf(g)
-                  val played = g.optString("lastPlayed", "")
-                  heroPlayed.text = if (played.length >= 10) CsL.t("Last played ") + played.substring(0, 10) else ""
+                  heroPlayed.text = ""
                   heroArt.load(artOf(g)) {
                       // the glass panel reads the pixels, which hardware bitmaps do not allow
                       allowHardware(false)
                       listener(onSuccess = { _, _ -> heroBar.postInvalidate() })
                   }
+                  // a tiny picture stretched over the screen reads as a blur
+                  backdrop.load(artOf(g)) { size(48) }
               }
 
               private fun paintState() {
@@ -3687,6 +3704,9 @@ jobs:
                               return@post
                           }
                           val j = r.second
+                          val now = (j.optJSONArray("games")?.toString() ?: "") + (j.optJSONObject("running")?.toString() ?: "")
+                          if (now == lastGames) return@post
+                          lastGames = now
                           games.clear()
                           val arr = j.optJSONArray("games")
                           if (arr != null) for (i in 0 until arr.length()) games.add(arr.getJSONObject(i))
@@ -3861,7 +3881,7 @@ jobs:
                   "Linking PSN..." to "جاري ربط PSN...",
                   "Searching for the PS4..." to "نبحث عن الـPS4...",
                   "Loading..." to "جاري التحميل...",
-                  "Last played " to "آخر لعب ",
+                  "No game is open now" to "لا توجد لعبة مفتوحة الآن", "Last played " to "آخر لعب ",
                   "Already connected" to "متصل بالفعل",
                   "Starting..." to "جاري البدء...",
                   "  •  Playing: " to "  •  يلعب: ",

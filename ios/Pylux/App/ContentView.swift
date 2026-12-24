@@ -30,9 +30,9 @@ struct ContentView: View {
                         }
                         .environmentObject(hostStore)
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     .tag(0)
                     GamesView()
-                        .background(appBgColor)
                         .tag(1)
                 }
                 .tabViewStyle(.page(indexDisplayMode: .never))
