@@ -136,15 +136,7 @@ struct ContentView: View {
                 }
                 .padding(.horizontal, 3)
                 .frame(height: 46)
-                .background(
-                    Capsule()
-                        .fill(Color.white.opacity(0.08))
-                        .overlay(
-                            Capsule()
-                                .strokeBorder(pyluxBlue.opacity(0.25), lineWidth: 1)
-                        )
-                        .shadow(color: pyluxBlueGlow.opacity(0.4), radius: 4, x: 0, y: 0)
-                )
+                .csGlass(Capsule())
             }
         }
         .padding(.horizontal, 12)
@@ -159,7 +151,7 @@ struct ContentView: View {
             sectionButton(csT("Games"), icon: "square.grid.2x2.fill", tab: 1)
         }
         .padding(3)
-        .background(Capsule().fill(Color.white.opacity(0.08)))
+        .csGlass(Capsule())
         .environment(\.layoutDirection, csLang == "ar" ? .rightToLeft : .leftToRight)
     }
 

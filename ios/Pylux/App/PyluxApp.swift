@@ -2249,6 +2249,24 @@ extension CloudStationGate {
     }
 }
 
+extension View {
+    /// Liquid Glass on iOS 26 and later, frosted blur on older iPhones.
+    @ViewBuilder
+    func csGlass<S: Shape>(_ shape: S) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            self.glassEffect(.regular, in: shape)
+        } else {
+            self.background(.ultraThinMaterial, in: shape)
+                .overlay(shape.stroke(Color.white.opacity(0.18), lineWidth: 1))
+        }
+        #else
+        self.background(.ultraThinMaterial, in: shape)
+            .overlay(shape.stroke(Color.white.opacity(0.18), lineWidth: 1))
+        #endif
+    }
+}
+
 /// Two game controllers side by side.
 struct CsGamepadsIcon: View {
     var color: Color = .white
@@ -2362,64 +2380,45 @@ struct GamesView: View {
             Color.black.opacity(0.65)
                 .contentShape(Rectangle())
                 .onTapGesture { close() }
-            Group {
-                if compact {
-                    HStack(spacing: 0) {
-                        CsGameImage(url: g.backdrop).frame(width: 240, height: 210).clipped()
-                        controls(g).frame(maxWidth: 320)
-                    }
-                } else {
-                    VStack(spacing: 0) {
-                        CsGameImage(url: g.backdrop).frame(height: 260).frame(maxWidth: .infinity).clipped()
-                        controls(g)
-                    }
-                    .frame(maxWidth: 420)
+            CsGameImage(url: g.backdrop)
+                .frame(maxWidth: compact ? 440 : 380)
+                .frame(height: compact ? 300 : 440)
+                .overlay(alignment: .bottom) {
+                    controls(g)
+                        .csGlass(RoundedRectangle(cornerRadius: 22))
+                        .padding(10)
                 }
-            }
-            .background(Color(red: 0.08, green: 0.09, blue: 0.16))
-            .clipShape(RoundedRectangle(cornerRadius: 24))
-            .overlay(RoundedRectangle(cornerRadius: 24).stroke(Color.white.opacity(0.15), lineWidth: 1))
-            .overlay(alignment: .topTrailing) {
-                Button { close() } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundColor(.white)
-                        .frame(width: 34, height: 34)
-                        .background(.ultraThinMaterial, in: Circle())
+                .overlay(alignment: .topTrailing) {
+                    Button { close() } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundColor(.white)
+                            .frame(width: 36, height: 36)
+                            .csGlass(Circle())
+                    }
+                    .padding(10)
                 }
-                .padding(10)
-            }
-            .padding(.horizontal, 24)
+                .clipShape(RoundedRectangle(cornerRadius: 30))
+                .overlay(RoundedRectangle(cornerRadius: 30).stroke(Color.white.opacity(0.2), lineWidth: 1))
+                .padding(.horizontal, 24)
         }
         .transition(.opacity)
     }
 
     private func controls(_ g: CsGame) -> some View {
-        VStack(alignment: .leading, spacing: compact ? 7 : 10) {
-            Text(g.name.isEmpty ? g.titleId : g.name)
-                .font(.system(size: compact ? 18 : 22, weight: .bold))
-                .foregroundColor(.white)
-                .lineLimit(2)
-            HStack(spacing: 6) {
-                badge("PS4")
-                badge(g.cusa)
-                if g.lastPlayed.count >= 10 { badge(String(g.lastPlayed.prefix(10))) }
-            }
-            Text(isRunning(g) ? csT("This game is open on the PS4 now. You will join it.")
-                 : (!info.runningName.isEmpty ? csT("Another game is open now:") + " \(info.runningName)" : csT("Press Play to open this game on the PS4.")))
-                .font(.caption)
-                .foregroundColor(.white.opacity(0.7))
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
-                Button { play(g) } label: {
-                    Label(csT("Play"), systemImage: "play.fill")
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(g.name.isEmpty ? g.titleId : g.name)
                         .font(.system(size: 17, weight: .bold))
-                        .foregroundColor(.black)
-                        .frame(maxWidth: .infinity).frame(height: 46)
-                        .background(Color.white)
-                        .clipShape(Capsule())
+                        .foregroundColor(.white)
+                        .lineLimit(2)
+                    HStack(spacing: 6) {
+                        badge("PS4")
+                        badge(g.cusa)
+                    }
                 }
-                .disabled(gate.remoteActive)
-                .opacity(gate.remoteActive ? 0.5 : 1)
+                Spacer(minLength: 4)
                 Button {
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
                     Task { message = await gate.requestTwoPlayer() }
@@ -2427,14 +2426,28 @@ struct GamesView: View {
                 } label: {
                     Image(systemName: "person.2.fill")
                         .foregroundColor(.white)
-                        .frame(width: 58, height: 46)
-                        .background(Color.white.opacity(0.16))
-                        .clipShape(Capsule())
+                        .frame(width: 42, height: 42)
+                        .background(Color.white.opacity(0.18), in: Circle())
                 }
                 .accessibilityLabel(csT("Two players"))
+                Button { play(g) } label: {
+                    Label(csT("Play"), systemImage: "play.fill")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundColor(.black)
+                        .padding(.horizontal, 18).frame(height: 42)
+                        .background(Color.white, in: Capsule())
+                }
+                .disabled(gate.remoteActive)
+                .opacity(gate.remoteActive ? 0.5 : 1)
+            }
+            if isRunning(g) || !info.runningName.isEmpty {
+                Text(isRunning(g) ? csT("This game is open on the PS4 now. You will join it.")
+                     : csT("Another game is open now:") + " \(info.runningName)")
+                    .font(.caption2)
+                    .foregroundColor(.white.opacity(0.8))
             }
         }
-        .padding(compact ? 14 : 18)
+        .padding(14)
     }
 
     private func badge(_ text: String) -> some View {
@@ -2568,11 +2581,11 @@ struct CsHeroCard: View {
                     }
                 }
                 .padding(10)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18))
+                .csGlass(RoundedRectangle(cornerRadius: 22))
             }
             .padding(14)
         }
-        .frame(height: compact ? 150 : 250)
+        .frame(height: compact ? 150 : 300)
         .clipShape(RoundedRectangle(cornerRadius: 24))
         .overlay(RoundedRectangle(cornerRadius: 24).stroke(Color.white.opacity(0.15), lineWidth: 1))
         .padding(.horizontal, 14)
@@ -3206,6 +3219,7 @@ private let csAr: [String: String] = [
 ]
 
 private let csAr2: [String: String] = [
+    "Ready": "جاهز", "Standby": "وضع الراحة",
     "Screen orientation": "اتجاه الشاشة", "Portrait": "طولي", "Landscape": "عرضي", "Games always play in landscape": "اللعب يكون دائماً بالعرض",
     "Open CloudStation on the PS4 automatically": "فتح CloudStation على الـPS4 تلقائياً", "When a controller connects during play": "عند توصيل يد أثناء اللعب", "Error": "خطأ",
     "Two players": "لاعبان", "Signal sent. The PS4 opens CloudStation-4 in a moment.": "أُرسلت الإشارة. سيفتح الـPS4 تطبيق CloudStation-4 بعد لحظة.", "Press Play first, then try again.": "اضغط «العب» أولاً ثم أعد المحاولة.",

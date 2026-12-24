@@ -8,6 +8,8 @@ private let remotePlayLog = OSLog(subsystem: "com.cloudstation4.stream", categor
 
 struct RemotePlayView: View {
     @EnvironmentObject var hostStore: HostStore
+    @EnvironmentObject private var gate: CloudStationGate
+    @State private var games = CsGamesInfo()
     @State private var showFabMenu = false
     @State private var showRegistration = false
     @State private var showAddManual = false
@@ -36,6 +38,9 @@ struct RemotePlayView: View {
 
             // FAB - bottom right (matches Android's FloatingActionButton)
             fabOverlay
+        }
+        .task {
+            if let i = await gate.fetchGames() { games = i }
         }
         .sheet(isPresented: $showRegistration) {
             NavigationStack {
@@ -177,6 +182,8 @@ struct RemotePlayView: View {
                 ForEach(hostStore.displayHosts) { host in
                     HostCardView(
                         host: host,
+                        art: cardGame(host)?.backdrop,
+                        gameName: cardGame(host)?.name ?? "",
                         onTap: { hostTriggered(host) },
                         onWakeup: host.isRegistered ? { hostStore.wakeupHost(host) } : nil,
                         onEdit: {
@@ -193,6 +200,16 @@ struct RemotePlayView: View {
             }
             .padding(.bottom, 96) // room for FAB
         }
+    }
+
+    /// The game shown behind a console card: the one open on it, else the last one played.
+    private func cardGame(_ host: DisplayHost) -> CsGame? {
+        if case .discovered(let dh) = host, let id = dh.discoveredHost.runningAppTitleId, !id.isEmpty {
+            let cusa = id.components(separatedBy: "_").first ?? id
+            return games.games.first(where: { $0.cusa == cusa })
+                ?? CsGame(titleId: id, name: dh.discoveredHost.runningAppName ?? "", image: "", lastPlayed: "")
+        }
+        return games.games.filter { !$0.lastPlayed.isEmpty }.max(by: { $0.lastPlayed < $1.lastPlayed })
     }
 
     // MARK: - FAB with speed dial (matches Android's FloatingActionButton + speed dial)
